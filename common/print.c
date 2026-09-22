@@ -54,11 +54,20 @@ static FILE *log_fp = NULL;
 /* common code {{{  */
 
 /** write one already-formatted line to the log file, if one is open */
-static void log_line(const char *prefix, const char *fmt, va_list va)
+static void log_line(unsigned int fid, const char *prefix, const char *fmt, va_list va)
 {
 	time_t now;
 	struct tm *lt;
 	char ts[16];
+	/* INFO/DBG flush every FLUSH_EVERY-th line instead of every one --
+	 * print_xfer() logs one INFO line per packet, on the same forwarding
+	 * hot path 4812542 fixed a blocking-write freeze for, and flushing
+	 * unconditionally here put a synchronous write() back on that exact
+	 * path under RDP2TCP_LOGFILE, the recommended way to debug one.
+	 * WARN/ERR -- rare, and the whole reason this file exists -- always
+	 * flush immediately regardless of the counter. */
+	static unsigned int unflushed = 0;
+#define FLUSH_EVERY 8
 
 	if (!log_fp)
 		return;
@@ -75,7 +84,11 @@ static void log_line(const char *prefix, const char *fmt, va_list va)
 		fputs(prefix, log_fp);
 	vfprintf(log_fp, fmt, va);
 	fputc('\n', log_fp);
-	fflush(log_fp); /* a freeze leaves nothing buffered unwritten */
+
+	if ((fid == PRINT_WARN) || (fid == PRINT_ERR) || (++unflushed >= FLUSH_EVERY)) {
+		fflush(log_fp);
+		unflushed = 0;
+	}
 }
 
 static void do_print(
@@ -91,7 +104,7 @@ static void do_print(
 
 	if (log_fp) {
 		va_copy(vc, va);
-		log_line(prefix, fmt, vc);
+		log_line(fid, prefix, fmt, vc);
 		va_end(vc);
 	}
 

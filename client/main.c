@@ -50,7 +50,11 @@
 #define R2T_PORT   8477
 
 extern struct list_head all_sockets;
-static int killme = 0;
+static volatile int killme = 0;
+#ifdef _WIN32
+/** signalled by handle_console_ctrl(), on its own OS thread -- see there */
+static HANDLE shutdown_evt = NULL;
+#endif
 
 void bye(void)
 {
@@ -76,6 +80,15 @@ static void handle_cleanup(int sig)
  * windows has no SIGINT: the console control handler is the equivalent, and
  * SIGPIPE has no analogue either -- a dead channel pipe surfaces as a failed
  * read or write, which channel_read_event() already reports.
+ *
+ * Unlike a POSIX signal handler, this runs on a real, separate OS thread
+ * that Windows creates specifically to call it -- calling bye() here
+ * directly would free buffers and delete critical sections concurrently
+ * with whatever the main thread happens to be doing at that exact moment
+ * (inside w32chan_read(), mid-iteration over all_sockets, anywhere).
+ * Setting a flag and signalling an event the main loop already waits on
+ * instead defers the actual teardown to that same main thread, at a point
+ * it's expecting to check for it.
  */
 static BOOL WINAPI handle_console_ctrl(DWORD type)
 {
@@ -85,7 +98,12 @@ static BOOL WINAPI handle_console_ctrl(DWORD type)
 		case CTRL_CLOSE_EVENT:
 		case CTRL_LOGOFF_EVENT:
 		case CTRL_SHUTDOWN_EVENT:
-			bye();
+			killme = 1;
+			/* wakes mainloop() even if it's in an INFINITE wait (channel
+			 * not yet connected) rather than only being noticed next time
+			 * something else happens to wake it */
+			if (shutdown_evt)
+				SetEvent(shutdown_evt);
 			return TRUE;
 	}
 
@@ -248,6 +266,9 @@ static void mainloop(void)
 
 		n = 0;
 		handles[n++] = channel_read_evt();
+
+		if (shutdown_evt)
+			handles[n++] = shutdown_evt;
 
 		if (state && channel_want_write())
 			handles[n++] = channel_write_evt();
@@ -478,6 +499,9 @@ int main(int argc, char **argv)
 	signal(SIGINT, handle_cleanup);
 	signal(SIGPIPE, handle_cleanup);
 #else
+	/* register the event before the handler that signals it, so there is
+	 * no window where a ctrl event could find shutdown_evt still NULL */
+	shutdown_evt = CreateEvent(NULL, TRUE, FALSE, NULL);
 	SetConsoleCtrlHandler(handle_console_ctrl, TRUE);
 #endif
 
