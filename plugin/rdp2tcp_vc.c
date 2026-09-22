@@ -88,12 +88,21 @@ static struct {
 static const char *plugin_log_path(void)
 {
 	static char path[MAX_PATH];
-	static volatile LONG resolved = 0;
+	static int resolved = 0;
 	HKEY key;
 	DWORD len, type;
 	LONG rc;
 
-	if (InterlockedCompareExchange(&resolved, 1, 0) == 0) {
+	/* Not thread-safe by construction, deliberately: the one call that
+	 * actually does the resolving is the first vclog() in start_helper(),
+	 * which VirtualChannelEntry()'s init_event() calls synchronously on
+	 * mstsc's own thread, strictly before copy_thread or heartbeat_thread
+	 * -- the only other callers -- are created. An interlocked flag here
+	 * would only dress up that ordering guarantee as something it isn't:
+	 * flipping "resolved" before path[] is actually populated is its own,
+	 * separate race if this were ever genuinely concurrent. */
+	if (!resolved) {
+		resolved = 1;
 		path[0] = 0;
 		rc = RegOpenKeyExA(HKEY_CURRENT_USER, R2T_ADDIN_KEY, 0, KEY_READ, &key);
 		if (rc == ERROR_SUCCESS) {
@@ -299,6 +308,11 @@ static int start_helper(void)
 
 	if (!CreatePipe(&in_r, &vc.child_stdin_w, &sa, 0)) {
 		vclog("stdin CreatePipe failed: %lu", GetLastError());
+		/* out_w is a local, never stored in vc -- nothing else will ever
+		 * close it. vc.child_stdout_r IS stored, so the caller's
+		 * stop_helper() fallback (start_helper() { stop_helper(); return; })
+		 * closes that one; closing it here too would be a double-close. */
+		CloseHandle(out_w);
 		return -1;
 	}
 	SetHandleInformation(vc.child_stdin_w, HANDLE_FLAG_INHERIT, 0);
@@ -338,6 +352,8 @@ static int start_helper(void)
 
 static void stop_helper(void)
 {
+	int copy_thread_done = 1;
+
 	InterlockedExchange(&vc.running, 0);
 
 	/* Release the copy thread. It is either blocked in ReadFile or waiting
@@ -352,7 +368,9 @@ static void stop_helper(void)
 		SetEvent(vc.write_complete);
 
 	if (vc.copy_thread) {
-		if (WaitForSingleObject(vc.copy_thread, 2000) != WAIT_OBJECT_0)
+		copy_thread_done =
+			(WaitForSingleObject(vc.copy_thread, 2000) == WAIT_OBJECT_0);
+		if (!copy_thread_done)
 			vclog("copy thread did not stop");
 		CloseHandle(vc.copy_thread);
 		vc.copy_thread = NULL;
@@ -369,13 +387,20 @@ static void stop_helper(void)
 	vclog("session totals: rx=%ld events/%ldB, tx=%ld events/%ldB",
 			vc.rx_events, vc.rx_bytes, vc.tx_events, vc.tx_bytes);
 
-	/* only now that nobody reads from it */
-	if (vc.child_stdout_r) {
+	/* Only close the pipe the copy thread reads from once it has actually
+	 * confirmed exit. If the 2s wait above timed out, the thread's own
+	 * comment already admits CancelIoEx() cannot be trusted to have freed
+	 * it -- closing (or worse, some future caller reusing) this handle out
+	 * from under a still-running ReadFile() is worse than leaking it, and
+	 * this runs at disconnect/unload, not in any hot path. */
+	if (vc.child_stdout_r && copy_thread_done) {
 		CloseHandle(vc.child_stdout_r);
 		vc.child_stdout_r = NULL;
 	}
 
-	/* closing its stdin is what tells rdp2tcp.exe to exit */
+	/* closing its stdin is what tells rdp2tcp.exe to exit -- safe
+	 * regardless of copy_thread's state, since that thread never touches
+	 * child_stdin_w */
 	if (vc.child_stdin_w) {
 		CloseHandle(vc.child_stdin_w);
 		vc.child_stdin_w = NULL;
