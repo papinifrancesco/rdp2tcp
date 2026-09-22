@@ -242,12 +242,22 @@ void tunnel_close(netsock_t *ns, int notify_server)
 	trace_tun("tid=0x%02x, notify=%i", tid, notify_server);
 
 	if (tid != 0xff) {
-		if (notify_server) {
+		if (notify_server)
 			channel_close_tunnel(tid);
-			/* already notified -- netsock_close() must not do it again
-			 * when the main loop reaps this cancelled socket */
-			ns->tid = 0xff;
-		}
+
+		/* Either way, this socket is done speaking for tid: reset it
+		 * unconditionally, not only when we just notified. The two
+		 * notify_server=0 callers (a malformed reply, or the server
+		 * already telling us this tid failed) both close because the
+		 * server already considers the tunnel dead -- but netsock_close()
+		 * doesn't know that, and later notifies for any non-0xff tid on
+		 * its own. Left set, that fires a spurious close for this tid
+		 * whenever the cancelled socket gets reaped -- and if the id has
+		 * been handed to a genuinely new tunnel by then (tunnel_lookup()
+		 * stops seeing this entry the moment netsock_close() unlinks it,
+		 * a queued channel message the instant before that has no such
+		 * guard), the server tears down the wrong, live connection. */
+		ns->tid = 0xff;
 
 		if (tid == last_tid)
 			--last_tid;

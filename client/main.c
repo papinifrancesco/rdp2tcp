@@ -124,7 +124,12 @@ static void setup(int argc, char **argv)
 	if (controller_start(host, port))
 		exit(0);
 
-	channel_init();
+	/* on Windows this can fail (stdin/stdout aren't real pipes, or the
+	 * reader/writer threads don't start) -- matches controller_start()
+	 * above rather than proceeding into mainloop() with the channel
+	 * buffers never initialized */
+	if (channel_init())
+		exit(0);
 }
 
 /**
@@ -196,9 +201,13 @@ static int netsock_dispatch(netsock_t *ns, int can_read, int can_write)
 
 /**
  * build the winsock event filter matching what the main loop wants to know
- * about a socket
+ * about a socket. Not static: netsock.c calls this directly at creation
+ * time (see its comment) to arm a new socket's real, full filter
+ * immediately and synchronously, rather than leaving it at whatever
+ * common/nethelper.c's creation path armed until this same computation
+ * runs again on the main loop's next pass.
  */
-static long netsock_evt_mask(netsock_t *ns)
+long netsock_evt_mask(netsock_t *ns)
 {
 	long mask = FD_CLOSE;
 
@@ -266,9 +275,9 @@ static void mainloop(void)
 			 * filter actually changed -- the association itself survives
 			 * WSAEnumNetworkEvents(). This mirrors net_update_watch(). */
 			mask = netsock_evt_mask(ns);
-			if (mask != ns->evt_mask) {
+			if (mask != ns->sock.evt_mask) {
 				WSAEventSelect(ns->sock.fd, ns->sock.evt, mask);
-				ns->evt_mask = mask;
+				ns->sock.evt_mask = mask;
 			}
 
 			handles[n++] = (HANDLE) ns->sock.evt;

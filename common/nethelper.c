@@ -488,6 +488,7 @@ int net_write(
 				// don't watch FD_WRITE events anymore
 				if (WSAEventSelect(s->fd, s->evt, FD_READ|FD_CLOSE))
 					return -(int)nethelper_error;
+				s->evt_mask = FD_READ|FD_CLOSE;
 #endif
 				return 0;
 			}
@@ -521,6 +522,7 @@ int net_write(
 		// don't watch FD_WRITE events anymore
 		if (WSAEventSelect(s->fd, s->evt, FD_READ|FD_CLOSE))
 			return -(int)nethelper_error;
+		s->evt_mask = FD_READ|FD_CLOSE;
 	}
 #endif
 	return 0;

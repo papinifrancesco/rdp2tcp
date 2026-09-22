@@ -52,9 +52,9 @@
 /** network socket (tunnel, client or server) */
 typedef struct _netsock {
 	struct list_head list;     /**< double-linked list */
-	sock_t sock;               /**< socket (fd on POSIX, SOCKET+event on win32) */
+	sock_t sock;               /**< socket (fd on POSIX, SOCKET+event on win32) -- carries its
+	                                own evt_mask on win32, see common/nethelper.h */
 #ifdef _WIN32
-	long evt_mask;             /**< last WSAEventSelect() filter, 0 if unset */
 	unsigned char peer_closed; /**< FD_CLOSE seen; sticky, unlike the event */
 #endif
 	unsigned char type;        /**< socket type */
@@ -115,6 +115,14 @@ typedef struct _netsock {
 					 || netsock_is_sockless(ns)))
 
 #define netsock_is_server(ns) ((ns)->type <= NETSOCK_S5SRV)
+
+#ifdef _WIN32
+/* main.c: the one true computation of "what should this socket's
+ * WSAEventSelect filter be right now". netsock.c calls this directly at
+ * creation time to arm a new socket correctly and synchronously instead of
+ * leaving a gap until the main loop's next pass recomputes it. */
+long netsock_evt_mask(netsock_t *);
+#endif
 
 /**
  * check if main loop must wait for network-read event

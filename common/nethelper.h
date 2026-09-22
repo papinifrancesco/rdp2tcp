@@ -54,6 +54,16 @@ typedef int sock_t;
 typedef struct {
 	SOCKET fd;
 	WSAEVENT evt;
+	/**
+	 * last WSAEventSelect() filter armed on this socket, 0 if never armed.
+	 * Both the client's main loop (which owns the socket's whole lifetime)
+	 * and net_write() below (which re-arms internally when a buffer drains)
+	 * write here, so whichever one runs last leaves the other with an
+	 * accurate picture instead of a stale one that triggers a redundant,
+	 * one-shot-event-losing re-arm next time the main loop looks. Unused
+	 * outside the client -- the server's own event loop doesn't read it.
+	 */
+	long evt_mask;
 } sock_t;
 
 void net_init(void);

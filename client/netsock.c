@@ -162,10 +162,34 @@ netsock_t *netsock_alloc(
 	return ns;
 }
 
+#ifdef _WIN32
+/**
+ * arm a freshly created socket's WSAEventSelect filter immediately and
+ * synchronously, right where its sock_t comes into being.
+ *
+ * common/nethelper.c's net_client()/net_accept()/net_server() each already
+ * arm *some* filter at socket-creation time, but not always the full one
+ * netsock_evt_mask() computes (net_accept(), for one, arms plain
+ * FD_READ|FD_CLOSE). Left alone, the socket sits with that narrower filter
+ * until the main loop's next pass recomputes and corrects it -- a gap of
+ * up to a full mainloop iteration, not a handful of instructions. A
+ * connect refused on loopback, or a peer closing right after connecting
+ * (a port scanner, an aborted request), can complete well inside that
+ * gap; re-arming client-side collapses it to the width of this one call,
+ * which is what actually matters for the one-shot events (FD_CONNECT,
+ * FD_CLOSE) a later, needless re-arm would otherwise lose.
+ */
+static void netsock_arm_now(netsock_t *ns)
+{
+	ns->sock.evt_mask = netsock_evt_mask(ns);
+	WSAEventSelect(ns->sock.fd, ns->sock.evt, ns->sock.evt_mask);
+}
+#endif
+
 /**
  * start a server socket
  * @param[in] cli caller socket
- * @param[in] host listening address 
+ * @param[in] host listening address
  * @param[in] port listening port
  * @param[in] extra_size extra padding allocated for structure
  * @return allocated structure
@@ -192,8 +216,12 @@ netsock_t *netsock_bind(
 	}
 
 	srv = netsock_alloc(NULL, &sock, &addr, extra_size);
-	if (srv)
+	if (srv) {
 		srv->state = NETSTATE_CONNECTED;
+#ifdef _WIN32
+		netsock_arm_now(srv);
+#endif
+	}
 
 	return srv;
 }
@@ -219,8 +247,12 @@ netsock_t *netsock_accept(netsock_t *srv)
 	}
 
 	cli = netsock_alloc(NULL, &sock, &addr, 0);
-	if (cli)
+	if (cli) {
 		cli->state = NETSTATE_CONNECTED;
+#ifdef _WIN32
+		netsock_arm_now(cli);
+#endif
+	}
 
 	return cli;
 }
@@ -251,24 +283,7 @@ netsock_t *netsock_connect(const char *host, unsigned short port)
 	if (cli) {
 		cli->state = (ret ? NETSTATE_CONNECTING : NETSTATE_CONNECTED);
 #ifdef _WIN32
-		/* net_client() already armed WSAEventSelect on this exact socket --
-		 * FD_CONNECT|FD_CLOSE if the connect is still pending, FD_READ|
-		 * FD_CLOSE if it completed synchronously (see netres() in
-		 * common/nethelper.c). ns->evt_mask starts at 0 from calloc(), so
-		 * without this the main loop's cached-mask check in mainloop()
-		 * sees 0 != the mask it independently computes and re-arms with
-		 * WSAEventSelect a second time on its very first pass over this
-		 * socket. Re-arming resets the event and clears any already-
-		 * pending network-event record -- and on loopback, a refused
-		 * connection can complete in well under a millisecond, easily
-		 * inside the gap between this call and that first pass. The
-		 * FD_CONNECT completion is then simply gone: nothing ever
-		 * signals the socket again, its tunnel_t never gets torn down
-		 * from a failure that no one ever finds out happened. Setting
-		 * evt_mask here to match what's really armed makes the main
-		 * loop's first look see no change needed and skip the re-arm
-		 * entirely, closing the gap instead of racing it. */
-		cli->evt_mask = ret ? (FD_CONNECT|FD_CLOSE) : (FD_READ|FD_CLOSE);
+		netsock_arm_now(cli);
 #endif
 	}
 
