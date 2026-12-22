@@ -201,8 +201,8 @@ static int socks5_setup(netsock_t *cli)
 				return error("failed to allocate SOCKS5 hostname");
 			memcpy(host, buf+5, len);
 			host[len] = 0;
-			if (host && !*host) {
-				if (host) free(host);
+			if (!*host) {
+				free(host);
 				return error("empty SOCKS5 domain");
 			}
 			port_off = 5 + (unsigned int) buf[4];
