@@ -1,0 +1,31 @@
+name: build
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchains
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential gcc-mingw-w64-x86-64
+
+      - name: Build Linux client
+        run: make client
+
+      - name: Build Windows client (mingw-w64)
+        run: make client-mingw32
+
+      - name: Build Windows server (mingw-w64)
+        run: make server-mingw32
+
+      - name: Build mstsc plugin (mingw-w64)
+        run: make plugin-mingw32
+
+      - name: Show built artifacts
+        run: ls -l client/rdp2tcp client/rdp2tcp.exe server/rdp2tcp.exe plugin/rdp2tcp_vc.dll
