@@ -127,6 +127,7 @@ static const char *plugin_log_path(void)
  * relying on a capture driver at all. OutputDebugString is still emitted
  * too; it costs nothing and helps on a host where it does work.
  */
+__attribute__((format(printf,1,2)))
 static void vclog(const char *fmt, ...)
 {
 	char buf[512], line[600];
