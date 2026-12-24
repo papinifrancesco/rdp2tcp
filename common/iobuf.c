@@ -24,6 +24,7 @@
 #include "iobuf.h"
 
 #include <assert.h>
+#include <limits.h>
 #include <string.h>
 #include <stdlib.h>
 #ifdef DEBUG
@@ -148,6 +149,9 @@ void *iobuf_reserve(iobuf_t *buf, unsigned int size, unsigned int *reserved)
 					buf->type, buf->name, size, avail);
 
 	if (size > avail) {
+		// a wrapped total would shrink the buffer instead of growing it
+		if (size > UINT_MAX - buf->size)
+			return NULL;
 		bak = buf->data;
 		data = realloc(bak, buf->size + size);
 		if (!data)

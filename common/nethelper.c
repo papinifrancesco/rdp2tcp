@@ -153,7 +153,10 @@ static int netres(
 	SOCKET fd;
 	WSAEVENT evt;
 #endif
-	int ret, n;
+	int ret;
+#ifndef _WIN32
+	int n;
+#endif
 	struct addrinfo hints, *res, *ptr;
 	char service[8];
 
@@ -204,6 +207,8 @@ static int netres(
 #ifndef _WIN32
 		fcntl(fd, F_SETFL, fcntl(fd, F_GETFL)|O_NONBLOCK);
 #else
+		// process tunnels are spawned with bInheritHandles set
+		SetHandleInformation((HANDLE)fd, HANDLE_FLAG_INHERIT, 0);
 		evt = WSACreateEvent();
 		if (evt == WSA_INVALID_EVENT) {
 			*err = nethelper_error;
@@ -214,8 +219,14 @@ static int netres(
 
 		if (mode == 1) {
 			// tcp server
+#ifndef _WIN32
+			/* Not on windows: there SO_REUSEADDR lets any other user of the
+			 * machine bind the very same address and port and receive our
+			 * connections. It isn't needed either, TIME_WAIT does not prevent
+			 * a windows listener from binding again. */
 			n = 1;
 			setsockopt(fd, SOL_SOCKET, SO_REUSEADDR,(const void*)&n, sizeof(n));
+#endif
 
 			if (!bind(fd, ptr->ai_addr, ptr->ai_addrlen)) {
 
@@ -264,11 +275,14 @@ static int netres(
 			ret = NETERR_CONNECT;
 		}
 
+		*err = nethelper_error;
+		// reset both, or they are closed a second time after the loop
 #ifdef _WIN32
 		WSACloseEvent(evt);
+		evt = WSA_INVALID_EVENT;
 #endif
 		close_sock(fd);
-		*err = nethelper_error;
+		fd = nethelper_badsock;
 	}
 
 	freeaddrinfo(res);
@@ -347,6 +361,9 @@ int net_client(
 int net_accept(sock_t *srv, sock_t *cli, netaddr_t *addr)
 {
 	socklen_t addrlen;
+#ifdef _WIN32
+	int err;
+#endif
 
 	assert(valid_sock(srv) && cli && addr);
 	addrlen = sizeof(*addr);
@@ -366,14 +383,19 @@ int net_accept(sock_t *srv, sock_t *cli, netaddr_t *addr)
 	cli->fd = accept(srv->fd, (struct sockaddr *)addr, &addrlen);
 	if (cli->fd == nethelper_badsock)
 		return nethelper_error;
+	SetHandleInformation((HANDLE)cli->fd, HANDLE_FLAG_INHERIT, 0);
 
 	cli->evt = WSACreateEvent();
 	if (cli->evt == WSA_INVALID_EVENT) {
-		return nethelper_error;
+		err = nethelper_error;
+		closesocket(cli->fd);
+		return err;
 	}
 	if (WSAEventSelect(cli->fd, cli->evt, FD_READ|FD_CLOSE)) {
+		err = nethelper_error;
 		WSACloseEvent(cli->evt);
-		return nethelper_error;
+		closesocket(cli->fd);
+		return err;
 	}
 #endif
 

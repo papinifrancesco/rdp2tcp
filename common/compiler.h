@@ -26,7 +26,9 @@
 #ifdef __GNUC__
 // gcc
 #define PACK(decl) decl __attribute__((__packed__))
+#define PRINTF_LIKE(fmt, args) __attribute__((format(printf, fmt, args)))
 #else
+#define PRINTF_LIKE(fmt, args)
 #define PACK(decl) __pragma(pack(push,1)) decl __pragma(pack(pop))
 // Visual Studio
 #if defined(_DEBUG) && !defined(DEBUG)

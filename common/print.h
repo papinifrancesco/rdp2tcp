@@ -20,13 +20,14 @@
 #define __PRINT_H__
 
 #include <stdio.h>
+#include "compiler.h"
 #include "debug.h"
 
 void print_init(void);
 
-void info(int, const char *, ...);
-int warn(const char *, ...);
-int error(const char *, ...);
+void info(int, const char *, ...) PRINTF_LIKE(2, 3);
+int warn(const char *, ...) PRINTF_LIKE(1, 2);
+int error(const char *, ...) PRINTF_LIKE(1, 2);
 
 void print_xfer(const char *, char, unsigned int);
 
