@@ -2,6 +2,15 @@
 
  ![Diagram](http://i.imgur.com/7xTFXeq.png)
 
+rdp2tcp was created by **Nicolas Collignon**, who released it in 2010
+([original project](http://rdp2tcp.sourceforge.net/)). The idea, the protocol
+and the foundations of this code are his, and we are grateful to him and to
+everyone who has improved it since.
+
+We carry the project on here as an independent repository, which leaves us free
+to choose its direction and to change it at our own pace. It keeps the original
+license, the [GNU GPL v3](COPYING) or later.
+
 ## clone
 ```sh
 git clone https://github.com/papinifrancesco/rdp2tcp.git [RDP2TCP FOLDER]
@@ -13,6 +22,11 @@ cd [RDP2TCP FOLDER]
 make client
 make server-mingw32
 ```
+
+The client needs gcc, and the Windows programs are cross-compiled with
+mingw-w64: install `mingw64-gcc` on Fedora or `gcc-mingw-w64-x86-64` on Debian
+and Ubuntu.
+
 #### on local host linux
 
 ```sh
@@ -36,17 +50,6 @@ after you see the message "virtual channel connected" on your terminal. you can 
 ./tools/rdp2tcp.py help # for more info
 ./tools/rdp2tcp.py add forward 127.0.0.1 10001 127.0.0.1 8000
 curl 127.0.0.1:10001
-```
-
-
-#### if you have problems in the build with 32-bit compiler try:
-
-```sh
-wget http://archive.ubuntu.com/ubuntu/pool/universe/m/mingw32/mingw32_4.2.1.dfsg-2ubuntu1_amd64.deb;
-wget http://archive.ubuntu.com/ubuntu/pool/universe/m/mingw32-binutils/mingw32-binutils_2.20-0.2ubuntu1_amd64.deb;
-wget http://archive.ubuntu.com/ubuntu/pool/universe/m/mingw32-runtime/mingw32-runtime_3.15.2-0ubuntu1_all.deb;
-sudo dpkg -i mingw32*.deb
-sudo apt-get install -f
 ```
 
 read more: http://rdp2tcp.sourceforge.net/
