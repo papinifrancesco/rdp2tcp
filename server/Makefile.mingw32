@@ -1,6 +1,6 @@
 BIN=rdp2tcp.exe
 CC=x86_64-w64-mingw32-gcc
-CFLAGS=-Wall -g \
+CFLAGS=-Wall -Wformat-security -g \
 		 -D_WIN32_WINNT=0x0501 \
 		 -I../common
 
@@ -16,7 +16,9 @@ OBJS=	../common/iobuf.o \
 	errors.o aio.o events.o \
 	tunnel.o channel.o process.o commands.o main.o
 
-all: clean_common $(BIN)
+# clean first: headers are not tracked as dependencies, so an object compiled
+# against an older one would be linked in
+all: clean clean_common $(BIN)
 
 clean_common:
 	$(MAKE) -C ../common clean

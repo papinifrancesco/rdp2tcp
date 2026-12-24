@@ -165,7 +165,7 @@ int channel_write(
 	unsigned int used;
 
 	trace_chan("cmd=%02x id=%02x len=%u", cmd, tun_id, data_len);
-	used = iobuf_datalen(&vc.wio.buf);
+	used = aio_queued(&vc.wio);
 
 	ptr = iobuf_reserve(&vc.wio.buf, data_len+6, NULL);
 	if (!ptr)

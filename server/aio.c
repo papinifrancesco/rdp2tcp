@@ -58,6 +58,7 @@ int __aio_init_forward(aio_t *rio, aio_t *wio
 #else
 	__iobuf_init2(&rio->buf, &wio->buf);
 #endif
+	iobuf_init(&wio->out, 'w', name);
 
 	rio->io.hEvent = evt1;
 	wio->io.hEvent = evt2;
@@ -77,6 +78,7 @@ void aio_kill_forward(aio_t *rio, aio_t *wio)
 	assert(valid_aio(rio) && valid_aio(wio));
 
 	iobuf_kill2(&rio->buf, &wio->buf);
+	iobuf_kill(&wio->out);
 	CloseHandle(rio->io.hEvent);
 	CloseHandle(wio->io.hEvent);
 }
@@ -112,7 +114,7 @@ int aio_read(
 		if (!GetOverlappedResult(fd, &rio->io, &len, FALSE)) {
 			if (GetLastError() == ERROR_MORE_DATA) {
 				// Not an error
-				info(0, "GetOverlappedResult: ERROR_MORE_DATA (len=%d)", len);
+				info(0, "GetOverlappedResult: ERROR_MORE_DATA (len=%lu)", len);
 			} else {
 				ResetEvent(rio->io.hEvent);
 				return syserror("GetOverlappedResult");
@@ -193,14 +195,17 @@ int aio_read(
  * @param[in] fd file descriptor
  * @param[in] name name of stream to be displayed on console
  * @return -1 on error
+ * @note windows reads the buffer until an overlapped write completes, so it
+ *       must not be reallocated in the meantime: what is being written stays
+ *       in wio->out while callers keep appending to wio->buf
  */
 int aio_write(aio_t *wio, HANDLE fd, const char *name)
 {
-	iobuf_t *obuf;
+	iobuf_t *obuf, tmp;
 	DWORD len, w;
 
 	assert(valid_aio(wio) && name && *name);
-	obuf = &wio->buf;
+	obuf = &wio->out;
 
 	if (wio->pending) {
 		wio->pending = 0;
@@ -211,6 +216,12 @@ int aio_write(aio_t *wio, HANDLE fd, const char *name)
 		}
 		iobuf_consume(obuf, (unsigned int)len);
 		print_xfer(name, 'w', len);
+	}
+
+	if (!iobuf_datalen(obuf)) {
+		tmp = wio->out;
+		wio->out = wio->buf;
+		wio->buf = tmp;
 	}
 
 	len = (DWORD) iobuf_datalen(obuf);

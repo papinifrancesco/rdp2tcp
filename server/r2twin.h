@@ -29,6 +29,7 @@
 /** async I/O instance */
 typedef struct _aio {
 	iobuf_t buf;   /**< I/O buffer */
+	iobuf_t out;   /**< data being written, see aio_write() */
 	unsigned int min_io_size; /**< minimal I/O buffer size */
 	int pending;   /**< 1 if an I/O is pending */
 	OVERLAPPED io; /**< async event */
@@ -69,6 +70,10 @@ int __aio_init_forward(aio_t *, aio_t *);
 #endif
 
 void aio_kill_forward(aio_t *, aio_t *);
+
+/** size of the data which is not written yet, in progress or not */
+#define aio_queued(aio) \
+	(iobuf_datalen(&(aio)->buf) + iobuf_datalen(&(aio)->out))
 
 typedef int (*aio_readcb_t)(iobuf_t *, void *);
 int aio_read(aio_t *, HANDLE, const char *, aio_readcb_t, void *);

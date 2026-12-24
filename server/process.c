@@ -20,6 +20,9 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
+#define _CRT_RAND_S // rand_s()
+#include <stdlib.h>
+
 #include "r2twin.h"
 #include "print.h"
 #include "rdp2tcp.h"
@@ -40,17 +43,27 @@ static int pipe_create(HANDLE *pfd, int parent_fd)
 	HANDLE fd;
 	SECURITY_ATTRIBUTES sattr;
 	char name[128];
+	unsigned int rnd[4], i;
+
+	for (i=0; i<4; ++i) {
+		if (rand_s(&rnd[i]))
+			return error("failed to generate a pipe name");
+	}
 
 	memset(&sattr, 0, sizeof(sattr));
 	sattr.nLength = sizeof(sattr);
 	sattr.bInheritHandle = TRUE;
 
-	snprintf(name, sizeof(name)-1, "\\\\.\\pipe\\" PIPE_NAME "-%lu-%i",
-			GetCurrentProcessId(), rand());
+	/* Pipe names are shared by all the users of the machine. Whoever creates
+	 * this one first would own its access rights, hence the stdin and stdout
+	 * of the child: use a name that cannot be guessed and fail if it exists. */
+	snprintf(name, sizeof(name)-1,
+			"\\\\.\\pipe\\" PIPE_NAME "-%lu-%08x%08x%08x%08x",
+			GetCurrentProcessId(), rnd[0], rnd[1], rnd[2], rnd[3]);
 
 	fd = CreateNamedPipeA(name,
-			PIPE_ACCESS_INBOUND|FILE_FLAG_OVERLAPPED,
-			PIPE_TYPE_BYTE|PIPE_WAIT, 2, NETBUF_MAX_SIZE/2, NETBUF_MAX_SIZE/2,
+			PIPE_ACCESS_INBOUND|FILE_FLAG_OVERLAPPED|FILE_FLAG_FIRST_PIPE_INSTANCE,
+			PIPE_TYPE_BYTE|PIPE_WAIT, 1, NETBUF_MAX_SIZE/2, NETBUF_MAX_SIZE/2,
 			5000 /*msec*/, &sattr);
 	if (fd == INVALID_HANDLE_VALUE)
 		return syserror("CreateNamedPipe");

@@ -36,12 +36,19 @@ static int start_tcp_tunnel(
 					int bind_tunnel)
 {
 	static const int r2taf_to_sysaf[3] = { AF_UNSPEC, AF_INET, AF_INET6 };
+	unsigned char err;
 
 	if (len < 7)
 		return protoerror(msg->id, R2TERR_BADMSG, "command too small");
 
-	if (tunnel_lookup(msg->id))
-		return error("tunnel 0x%02x is already used", msg->id);
+	/* not a protocol error: ids of reverse connections are chosen on this
+	 * side and may cross a request of the client, so only refuse this one */
+	if (tunnel_lookup(msg->id)) {
+		err = R2TERR_GENERIC;
+		error("tunnel 0x%02x is already used", msg->id);
+		channel_write(bind_tunnel ? R2TCMD_BIND : R2TCMD_CONN, msg->id, &err, 1);
+		return 0;
+	}
 
 	if (msg->af > TUNAF_IPV6)
 		return protoerror(msg->id, R2TERR_BADMSG, "invalid address family");
@@ -97,7 +104,19 @@ static int cmd_data(const r2tmsg_t *msg, unsigned int len)
 		return 0;
 	}
 
-	return tunnel_write(tun, ((const char *)msg)+2, len-2);
+	if (tun->server) {
+		error("unexpected data for listener 0x%02x", msg->id);
+		return 0;
+	}
+
+	/* returning an error resets the channel along with all tunnels: a peer
+	 * which hangs up while we write to it must only lose its own */
+	if (tunnel_write(tun, ((const char *)msg)+2, len-2) < 0) {
+		channel_write(R2TCMD_CLOSE, msg->id, NULL, 0);
+		tunnel_close(tun);
+	}
+
+	return 0;
 }
 
 const cmdhandler_t cmd_handlers[R2TCMD_MAX] = {

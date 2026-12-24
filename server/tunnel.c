@@ -389,8 +389,11 @@ static int tunnel_accept_event(tunnel_t *tun)
 	trace_tun("id=0x%02x", tun->id);
 
 	ret = net_accept(&tun->sock, &cli_sock, &addr);
-	if (ret)
-		return wsaerror("accept");
+	if (ret) {
+		// the peer may just have hung up already: keep listening
+		wsaerror("accept");
+		return 0;
+	}
 
 	tid = tunnel_generate_id();
 	if (tid == 0xff) {
@@ -539,7 +542,7 @@ int tunnel_write(tunnel_t *tun, const void *data, unsigned int len)
 	trace_tun("====> %c %u %u", obuf->type, obuf->size, obuf->total);
 	assert(valid_iobuf(obuf));
 
-	used = iobuf_datalen(obuf);
+	used = aio_queued(&tun->wio);
 	if (len > 0) {
 		if (!iobuf_append(obuf, data, len))
 			return error("failed to append %u bytes to tunnel buffer", len);

@@ -22,12 +22,17 @@
  */
 #include "r2twin.h"
 #include "rdp2tcp.h"
+#include "print.h"
 
 extern struct list_head all_tunnels;
 
+/** WaitForMultipleObjects() fails for good above this, which would take the
+ * channel and every tunnel down: refuse new tunnels instead */
+#define EVENTS_MAX MAXIMUM_WAIT_OBJECTS
+
 static unsigned int events_count = 0;
-static HANDLE all_events[0x102] = {0, };
-static unsigned char evtid_to_tunid[0x102] = {0, };
+static HANDLE all_events[EVENTS_MAX] = {0, };
+static unsigned char evtid_to_tunid[EVENTS_MAX] = {0, };
 
 /** initialize the TS events loop
  * @param[in] wevt TS virtual channel write-event
@@ -51,8 +56,8 @@ int event_add_tunnel(HANDLE evt, unsigned char id)
 	trace_evt("evt=%x, id=0x%02x", evt, id);
 
 	i = events_count;
-	if (i >= 0x101)
-		return -1;
+	if (i >= EVENTS_MAX)
+		return error("too many tunnels, refusing 0x%02x", id);
 
 	all_events[i] = evt;
 	evtid_to_tunid[i] = id;
@@ -75,8 +80,8 @@ int event_add_process(HANDLE proc, HANDLE re, HANDLE we, unsigned char id)
 	trace_evt("proc=%x, revt=%x, wevt=%x, id=%u", proc, re, we, id);
 
 	i = events_count;
-	if (i+2 >= 0x101)
-		return -1;
+	if (i+2 >= EVENTS_MAX)
+		return error("too many tunnels, refusing 0x%02x", id);
 
 	all_events[i] = proc;
 	all_events[i+1] = re; // read overlapped event
