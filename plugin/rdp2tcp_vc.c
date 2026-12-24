@@ -178,8 +178,17 @@ static int helper_cmdline(char *out, unsigned int outsz)
 	HMODULE self = NULL;
 	DWORD n;
 
-	n = GetEnvironmentVariableA("RDP2TCP_EXE", out, outsz);
-	if (n && (n < outsz)) {
+	/* quoted: CreateProcess() would otherwise try C:\Program.exe first for
+	 * a path under C:\Program Files */
+	n = GetEnvironmentVariableA("RDP2TCP_EXE", out+1, outsz-2);
+	if (n && (n < outsz-2)) {
+		if (out[1] == '"') {
+			memmove(out, out+1, n+1);
+		} else {
+			out[0] = '"';
+			out[n+1] = '"';
+			out[n+2] = 0;
+		}
 		vclog("helper from RDP2TCP_EXE: %s", out);
 		return 0;
 	}
