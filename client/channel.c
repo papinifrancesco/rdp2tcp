@@ -45,6 +45,9 @@ typedef struct _vchannel {
 
 static vchannel_t vc;
 
+/** size of one channel read, whatever length the server announced */
+#define CHAN_READ_SIZE (64*1024)
+
 /**
  * initialize TS virtual channel
  */
@@ -109,6 +112,7 @@ int channel_read_event(void)
 	ssize_t r;
 	char *ptr;
 	unsigned int msglen, avail;
+	int bad;
 	
 	//trace_chan("");
 
@@ -129,30 +133,22 @@ int channel_read_event(void)
 	} while (avail > 0);
 #endif
 
-	ptr = iobuf_reserve(&vc.ibuf, msglen, &avail);
-	if (!ptr)
-		return error("failed to reserve channel memory");
+	/* msglen comes from the RDP server and can be anything up to 4GB: never
+	 * allocate or add it up as is, read and parse by bounded chunks */
+	bad = 0;
+	while (msglen > 0) {
 
-  avail = msglen;
+		avail = (msglen < CHAN_READ_SIZE ? msglen : CHAN_READ_SIZE);
+		ptr = iobuf_reserve(&vc.ibuf, avail, NULL);
+		if (!ptr)
+			return error("failed to reserve channel memory");
+
 #ifdef _WIN32
-	r = w32chan_read(ptr, msglen);
-	if (r < 0)
-		goto chan_read_err;
-
-#ifdef DEBUG
-	if (debug_level > 2) {
-		fputs("[in] ", stderr);
-		fprint_hex(ptr, r, stderr);
-		fputc('\n', stderr);
-	}
-#endif
-
-	print_xfer("chan", 'r', (unsigned int)r);
+		r = w32chan_read(ptr, avail);
 #else
-	do {
 		r = read(RDP_FD_IN, ptr, avail);
-		//trace_chan("r=%u/%u", r, avail);
-		if (r < 0)
+#endif
+		if (r <= 0)
 			goto chan_read_err;
 
 #ifdef DEBUG
@@ -165,14 +161,27 @@ int channel_read_event(void)
 
 		print_xfer("chan", 'r', (unsigned int)r);
 
-		ptr += r;
-		avail -= r;
-	} while (avail > 0);
-#endif
+		iobuf_commit(&vc.ibuf, (unsigned int)r);
+		msglen -= (unsigned int)r;
 
-	iobuf_commit(&vc.ibuf, msglen);
-	commands_parse(&vc.ibuf);
-	time(&vc.ts);
+		if (!bad && commands_parse(&vc.ibuf))
+			bad = 1;
+
+		/* the message boundaries are lost: drop everything up to the end of
+		 * this channel message. Keeping it would replay the commands that
+		 * precede the bad one each time something else is received. */
+		if (bad && (iobuf_datalen(&vc.ibuf) > 0))
+			iobuf_consume(&vc.ibuf, iobuf_datalen(&vc.ibuf));
+	}
+
+	if (!bad) {
+		time(&vc.ts);
+	} else {
+		/* tunnels may have lost data, so have the main loop close them all;
+		 * the next valid message connects the channel again */
+		error("invalid data received from the server, resetting tunnels");
+		vc.ts = 0;
+	}
 
 	return 0;
 

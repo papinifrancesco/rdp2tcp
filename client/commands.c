@@ -34,17 +34,27 @@ static int badproto(netsock_t *cli)
 	assert(valid_netsock(cli));
 
 	tunnel_close(cli, 0);
-	return error("bad server protocol");
+	error("bad server protocol");
+	return 0; // only this tunnel is affected
 }
 
 static netsock_t *check_tunnel_id(const r2tmsg_t *msg)
 {
 	netsock_t *ns;
 
+	/* 0xff means "no tunnel" and is the id of every other socket: looking it
+	 * up would hand the controller or a listener over to the server */
+	if (msg->id == 0xff) {
+		warn("invalid tunnel 0xff");
+		return NULL;
+	}
+
 	ns = tunnel_lookup(msg->id);
 	if (!ns) {
 		warn("unknown tunnel 0x%02x", msg->id);
 		channel_close_tunnel(msg->id);
+	} else if (ns->state == NETSTATE_CANCELLED) {
+		return NULL; // about to be closed by the main loop
 	}
 
 	return ns;
@@ -70,12 +80,18 @@ static int check_binding_answer(
 		if (len < 8)
 			return badproto(cli);
 
+		/* each netsock type has its own layout, so an answer must match the
+		 * kind of tunnel its id refers to */
+		if (mode ? (cli->type != NETSOCK_RTUNSRV)
+				: ((cli->type != NETSOCK_TUNCLI) && (cli->type != NETSOCK_S5CLI)))
+			return badproto(cli);
+
 		port = ntohs(msg->port);
 
 		switch (msg->af) {
 
 			case TUNAF_ANY:
-				if (mode)
+				if (mode || (cli->type != NETSOCK_TUNCLI))
 					return badproto(cli);
 				// process tunnel
 				if (len != 10)
@@ -107,6 +123,9 @@ static int check_binding_answer(
 				tunnel_bind_event(cli, af, &msg->addr[0], port);
 
 		} else {
+
+			if (msg->err == 0xff)
+				return badproto(cli);
 
 			if (!tunnel_lookup(msg->err)) {
 				tunnel_revconnect_event(cli, msg->err, af, &msg->addr[0], port);
@@ -162,7 +181,24 @@ static int cmd_data(const r2tmsg_t *msg, unsigned int len)
 	if (!clitun)
 		return 0;
 
-	return tunnel_write(clitun, ((const char *)msg)+2, len-2);
+	if (clitun->type == NETSOCK_RTUNSRV) {
+		warn("unexpected data for listener 0x%02x", msg->id);
+		return 0;
+	}
+
+	/* The server answers a connection request before it forwards anything, so
+	 * this was meant for the previous owner of the id. Reverse tunnels are
+	 * different: they get data while the local connect() is in progress. */
+	if ((clitun->type != NETSOCK_RTUNCLI)
+			&& (clitun->state != NETSTATE_CONNECTED)) {
+		warn("dropped stale data for tunnel 0x%02x", msg->id);
+		return 0;
+	}
+
+	if (tunnel_write(clitun, ((const char *)msg)+2, len-2) < 0)
+		tunnel_close(clitun, 1);
+
+	return 0;
 }
 
 static int cmd_ping(const r2tmsg_t *msg, unsigned int len)

@@ -173,7 +173,7 @@ void channel_close_tunnel(unsigned char);
 int  controller_start(const char *, unsigned short);
 void controller_accept_event(netsock_t *);
 int  controller_read_event(netsock_t *);
-int  controller_answer(netsock_t *, const char *, ...);
+int  controller_answer(netsock_t *, const char *, ...) PRINTF_LIKE(2, 3);
 
 // tunnel.c
 int tunnel_add(netsock_t *, char *, unsigned short, int, char *, unsigned short);

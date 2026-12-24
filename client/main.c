@@ -69,11 +69,32 @@ void bye(void)
 }
 
 #ifndef _WIN32
+/**
+ * only raise a flag: the signal may interrupt malloc() or an update of
+ * all_sockets, so the main loop has to do the teardown itself
+ */
 static void handle_cleanup(int sig)
 {
-	if (sig == SIGPIPE)
-		info(0, "rdesktop pipe is broken");
-	bye();
+	(void) sig;
+	killme = 1;
+}
+
+static void setup_signals(void)
+{
+	struct sigaction sa;
+
+	memset(&sa, 0, sizeof(sa));
+	sigemptyset(&sa.sa_mask);
+
+	// no SA_RESTART: a blocking read or write on the channel must give up
+	sa.sa_handler = handle_cleanup;
+	sigaction(SIGUSR1, &sa, NULL);
+	sigaction(SIGINT, &sa, NULL);
+
+	/* raised by any tunnel client that hangs up while we write to it, not
+	 * just by the channel pipe: rely on EPIPE, which tells which one it was */
+	sa.sa_handler = SIG_IGN;
+	sigaction(SIGPIPE, &sa, NULL);
 }
 #else
 /**
@@ -399,7 +420,7 @@ static void mainloop(void)
 	int ret, fd, max_fd, last_state, state;
 	netsock_t *ns, *bak;
 	fd_set rfd, wfd, *pwfd;
-	struct timeval tv, *ptv;
+	struct timeval tv;
 
 	last_state = 0;
 
@@ -411,7 +432,6 @@ static void mainloop(void)
 
 		FD_ZERO(&wfd);
 		pwfd = NULL;
-		ptv = NULL;
 
 		state = sync_channel_state(&last_state);
 
@@ -422,10 +442,11 @@ static void mainloop(void)
 				max_fd = RDP_FD_OUT;
 				pwfd = &wfd;
 			}
-			tv.tv_sec  = 1;
-			tv.tv_usec = 0;
-			ptv = &tv;
 		}
+
+		// also bounds the delay to notice killme if select() was not interrupted
+		tv.tv_sec  = 1;
+		tv.tv_usec = 0;
 
 		list_for_each(ns, &all_sockets) {
 
@@ -447,8 +468,10 @@ static void mainloop(void)
 			}
 		}
 
-		ret = select(max_fd+1, &rfd, pwfd, NULL, ptv);
+		ret = select(max_fd+1, &rfd, pwfd, NULL, &tv);
 		if (ret == -1) {
+			if (errno == EINTR)
+				continue;
 			error("select error (%s)", strerror(errno));
 			break;
 		}
@@ -495,9 +518,7 @@ int main(int argc, char **argv)
 	setup(argc, argv);
 
 #ifndef _WIN32
-	signal(SIGUSR1, handle_cleanup);
-	signal(SIGINT, handle_cleanup);
-	signal(SIGPIPE, handle_cleanup);
+	setup_signals();
 #else
 	/* register the event before the handler that signals it, so there is
 	 * no window where a ctrl event could find shutdown_evt still NULL */

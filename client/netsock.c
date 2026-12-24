@@ -28,7 +28,15 @@
 #include <errno.h>
 #ifndef _WIN32
 #include <fcntl.h>
+#include <sys/select.h>
 #include <arpa/inet.h>
+
+/**
+ * first descriptor refused by netsock_alloc(). FD_SET() writes out of bounds
+ * from FD_SETSIZE on; the margin also keeps descriptors available under the
+ * usual limit of 1024, or accept() would fail in a loop.
+ */
+#define NETSOCK_MAX_FD (FD_SETSIZE - 16)
 #endif
 
 /**
@@ -139,6 +147,16 @@ netsock_t *netsock_alloc(
 {
 	netsock_t *ns;
 
+#ifndef _WIN32
+	if (sock && (*sock >= NETSOCK_MAX_FD)) {
+		error("too many open sockets");
+		if (cli)
+			controller_answer(cli, "error: too many open sockets");
+		net_close(sock);
+		return NULL;
+	}
+#endif
+
 	ns = calloc(1, sizeof(*ns)+extra_size);
 	if (ns) {
 		ns->type = NETSOCK_UNDEF;
@@ -215,7 +233,7 @@ netsock_t *netsock_bind(
 		return NULL;
 	}
 
-	srv = netsock_alloc(NULL, &sock, &addr, extra_size);
+	srv = netsock_alloc(cli, &sock, &addr, extra_size);
 	if (srv) {
 		srv->state = NETSTATE_CONNECTED;
 #ifdef _WIN32

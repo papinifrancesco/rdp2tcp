@@ -122,8 +122,8 @@ int tunnel_add(
 					lhost, lport, rhost);
 	}
 
-	info(0, str);
-	return controller_answer(cli, str);
+	info(0, "%s", str);
+	return controller_answer(cli, "%s", str);
 }
 
 /**
@@ -175,8 +175,8 @@ int tunnel_add_reverse(
 
 	snprintf(str, sizeof(str)-1, "tunnel [%s]:%hu <-- [%s]:%hu is being registred",
 				lhost, lport, rhost, rport);
-	info(0, str);
-	return controller_answer(cli, str);
+	info(0, "%s", str);
+	return controller_answer(cli, "%s", str);
 }
 
 /**
@@ -259,8 +259,9 @@ void tunnel_close(netsock_t *ns, int notify_server)
 		 * guard), the server tears down the wrong, live connection. */
 		ns->tid = 0xff;
 
-		if (tid == last_tid)
-			--last_tid;
+		/* last_tid is left alone on purpose: handing the id to the very next
+		 * connection would deliver to it whatever the server had already
+		 * sent for this one */
 	}
 
 	netsock_cancel(ns);
@@ -442,6 +443,10 @@ void tunnels_kill_clients(void)
 	list_for_each_safe(ns, bak, &all_sockets) {
 
 		if (ns->type == NETSOCK_RTUNSRV) {
+			/* the server may have survived: have it release the port before
+			 * tunnels_restart() asks for it again */
+			if (ns->tid != 0xff)
+				channel_close_tunnel(ns->tid);
 			ns->tid   = 0xff;
 			ns->u.rtunsrv.bound = 0;
 			memset(&ns->addr, 0, sizeof(ns->addr));

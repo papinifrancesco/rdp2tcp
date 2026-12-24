@@ -39,6 +39,11 @@
 	        ((unsigned int)((uintptr_t)(e) - (uintptr_t)(s)))
 #endif
 
+/** longest command, a windows command line being limited to 32767 chars */
+#define CTRL_MAX_LINE (48*1024)
+/** answers a controller client may leave unread before it is closed */
+#define CTRL_MAX_UNREAD (1024*1024)
+
 /**
  * send an answer to the controller client
  * @param[in] cli controller client socket
@@ -58,6 +63,9 @@ int controller_answer(netsock_t *cli, const char *fmt, ...)
 	va_end(va);
 
 	if (ret > 0) {
+		// vsnprintf() returns the untruncated length
+		if (ret > (int)sizeof(buf)-3)
+			ret = sizeof(buf)-3;
 		buf[ret] = '\n';
 		ret = netsock_write(cli, buf, ret+1);
 	} else {
@@ -254,10 +262,15 @@ int controller_read_event(netsock_t *cli)
 	assert(avail);
 	parsed = 0;
 
+	if (iobuf_datalen(&cli->u.ctrlcli.obuf) > CTRL_MAX_UNREAD)
+		goto badproto;
+
 	// for each line
 	do {
 
 		end = memchr(data, '\n', avail-parsed);
+		if ((end ? PTR_DIFF(end, data) : avail-parsed) > CTRL_MAX_LINE)
+			goto badproto;
 		if (!end) {
 			ret = 1;
 			break;

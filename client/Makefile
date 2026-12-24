@@ -1,6 +1,6 @@
 BIN=rdp2tcp
 CC=gcc
-CFLAGS=-Wall -g -I../common
+CFLAGS=-Wall -Wformat-security -g -I../common
 #CFLAGS=-Wall -g -I../common -DDEBUG
 LDFLAGS=
 OBJS=main.o netsock.o tunnel.o channel.o commands.o controller.o socks5.o \
