@@ -416,6 +416,15 @@ int tunnel_write(netsock_t *ns, const void *buf, unsigned int len)
 				|| (ns->type == NETSOCK_S5CLI)));
 	trace_tun("len=%u, state=%u", len, ns->state);
 
+	/* The local connect() of a reverse tunnel is still in progress. Don't even
+	 * try to send, windows fails with WSAENOTCONN rather than "would block":
+	 * tunnel_write_event() flushes the queue once connected. */
+	if (ns->state == NETSTATE_CONNECTING) {
+		if (len && !iobuf_append(&ns->u.tuncli.obuf, buf, len))
+			return error("failed to queue %u bytes for tunnel 0x%02x", len, ns->tid);
+		return 0;
+	}
+
 	return netsock_write(ns, buf, len);
 }
 

@@ -496,11 +496,13 @@ int net_write(
 #else
 			ret = send(net_fd(s), data, size, 0);
 #endif
-			if (ret < 0)
-				return net_pending() ? 1 : -(int)nethelper_error;
-
-			if (!ret)
+			if (ret < 0) {
+				if (!net_pending())
+					return -(int)nethelper_error;
+				ret = 0; // nothing sent: the caller won't retry, queue it all
+			} else if (!ret) {
 				return NETERR_CLOSED;
+			}
 
 			data = ((const char *)data) + ret;
 			size -= ret;

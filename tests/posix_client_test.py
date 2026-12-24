@@ -159,6 +159,28 @@ def test_reverse(c):
 	c.send(msg(CLOSE, 200))
 	assert read_all(s) == b''
 
+def test_reverse_slow_target(c):
+	# a full backlog keeps the client's connect() pending until accept()
+	srv = socket.socket()
+	srv.bind(('127.0.0.1', 0))
+	srv.listen(0)
+	fill = [socket.socket() for _ in range(2)]
+	for s in fill:
+		s.setblocking(False)
+		s.connect_ex(srv.getsockname())
+	c.cmd(b'r 127.0.0.1 %d 127.0.0.1 9000' % srv.getsockname()[1])
+	tid = c.recv(BIND)[1]
+	c.send(answer(BIND, tid) + answer(RCONN, tid, 200))
+	c.send(msg(DATA, 200, b'first ') + msg(DATA, 200, b'second'))
+	c.sync()
+	ours = {s.getsockname() for s in fill}
+	srv.settimeout(10)
+	while True:
+		s, addr = srv.accept()
+		if addr not in ours: break
+	assert read_all(s, 12) == b'first second'
+	c.check()
+
 def test_sigint(c):
 	c.p.send_signal(signal.SIGINT)
 	assert c.p.wait(5) == 0
