@@ -12,7 +12,7 @@ import os, resource, select, signal, socket, struct, subprocess, sys, tempfile, 
 from concurrent.futures import ThreadPoolExecutor
 
 CONN, CLOSE, DATA, PING, BIND, RCONN = range(6)
-IPV4 = 1
+IPV4, IPV6 = 1, 2
 
 def msg(cmd, tid, body=b''):
 	return struct.pack('>IBB', len(body) + 2, cmd, tid) + body
@@ -180,6 +180,15 @@ def test_reverse_slow_target(c):
 		if addr not in ours: break
 	assert read_all(s, 12) == b'first second'
 	c.check()
+
+def test_ipv6_answer(c):
+	port = free_port()
+	c.cmd(b't 127.0.0.1 %d host 80' % port)
+	s = connect(port)
+	addr = socket.inet_pton(socket.AF_INET6, '2001:db8::1')
+	c.send(msg(CONN, c.recv(CONN)[1], struct.pack('>BBH', 0, IPV6, 80) + addr))
+	c.sync()
+	assert b'[2001:db8::1]:80' in c.cmd(b'l', b'\n\n')
 
 def test_sigint(c):
 	c.p.send_signal(signal.SIGINT)

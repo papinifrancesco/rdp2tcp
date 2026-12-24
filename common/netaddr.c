@@ -40,12 +40,14 @@ void netaddr_set(int af, const void *addr, unsigned short port, netaddr_t *a)
 {
 	assert(((af == AF_INET) || (af == AF_INET6)) && addr && port && a);
 
+	memset(a, 0, sizeof(*a));
+
 	if (af == AF_INET) {
 		a->ip4.sin_family = AF_INET;
 		a->ip4.sin_port = ntohs(port);
 		memcpy(&a->ip4.sin_addr, addr, 4);
 	} else {
-		a->ip6.sin6_family = AF_INET;
+		a->ip6.sin6_family = AF_INET6;
 		a->ip6.sin6_port = ntohs(port);
 		memcpy(&a->ip6.sin6_addr, addr, 16);
 	}
@@ -98,6 +100,7 @@ const char *netaddr_print(const netaddr_t *addr, char *buf)
 	void *a;
 #else
 	DWORD len, addr_len;
+	netaddr_t a;
 #endif
 
 	assert(buf && addr);
@@ -130,10 +133,18 @@ const char *netaddr_print(const netaddr_t *addr, char *buf)
 	else
 		*ptr++ = '?';
 #else
+	/* the port is added below: WSAAddressToString() would print it as well,
+	 * with another pair of brackets around an IPv6 address */
+	a = *addr;
+	if (netaddr_af(addr) == AF_INET)
+		a.ip4.sin_port = 0;
+	else
+		a.ip6.sin6_port = 0;
+
 	len = INET6_ADDRSTRLEN;
 	ptr[0] = 0;
-	if (!WSAAddressToStringA((struct sockaddr *)addr, addr_len, NULL, ptr, &len))
-		ptr += len;
+	if (!WSAAddressToStringA((struct sockaddr *)&a, addr_len, NULL, ptr, &len))
+		ptr += strlen(ptr);
 	else
 		*ptr++ = '?';
 #endif
