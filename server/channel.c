@@ -48,10 +48,11 @@ int channel_is_connected(void)
 /**
  * initialize the TS virtual channel associated with rdp2tcp session
  * @param[in] name virtual channel name
+ * @param[in] shutdown_evt event signalled when the server must stop
  * @return 0 on success
  * @note only 1 virtual channel per server instance
  */
-int channel_init(const char *name)
+int channel_init(const char *name, HANDLE shutdown_evt)
 {
 	HANDLE ts, *hbuf;
 	DWORD buflen = 0;
@@ -84,7 +85,7 @@ int channel_init(const char *name)
 		return -1;
 	}
 
-	events_init(vc.wio.io.hEvent, vc.rio.io.hEvent);
+	events_init(vc.wio.io.hEvent, vc.rio.io.hEvent, shutdown_evt);
 
 	return 0;
 }

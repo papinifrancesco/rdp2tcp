@@ -84,15 +84,16 @@ int aio_write(aio_t *, HANDLE, const char *);
 #define EVT_CHAN_READ  1
 #define EVT_TUNNEL     2
 #define EVT_PING       3
+#define EVT_SHUTDOWN   4
 
-void events_init(HANDLE, HANDLE);
+void events_init(HANDLE, HANDLE, HANDLE);
 int event_add_tunnel(HANDLE, unsigned char);
 void event_del_tunnel(unsigned char);
 int event_add_process(HANDLE, HANDLE, HANDLE, unsigned char);
 int event_wait(tunnel_t **, HANDLE *);
 
 /* channel.c ***/
-int channel_init(const char *);
+int channel_init(const char *, HANDLE);
 void channel_kill(void);
 int channel_is_connected(void);
 int channel_read_event(void);
@@ -117,8 +118,5 @@ int syserror(const char *);
 /* process.c ***/
 int  process_start(tunnel_t *, const char *);
 void process_stop(tunnel_t *);
-
-/* main.c ***/
-void bye(void);
 
 #endif

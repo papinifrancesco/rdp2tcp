@@ -30,19 +30,24 @@ extern struct list_head all_tunnels;
  * channel and every tunnel down: refuse new tunnels instead */
 #define EVENTS_MAX MAXIMUM_WAIT_OBJECTS
 
+/** events which do not belong to a tunnel, see events_init() */
+#define EVENTS_RESERVED 3
+
 static unsigned int events_count = 0;
 static HANDLE all_events[EVENTS_MAX] = {0, };
 static unsigned char evtid_to_tunid[EVENTS_MAX] = {0, };
 
 /** initialize the TS events loop
  * @param[in] wevt TS virtual channel write-event
- * @param[in] revt TS virtual channel read-event */
-void events_init(HANDLE wevt, HANDLE revt)
+ * @param[in] revt TS virtual channel read-event
+ * @param[in] sevt event signalled when the server must stop */
+void events_init(HANDLE wevt, HANDLE revt, HANDLE sevt)
 {
 	trace_evt("wevt=%x, revt=%x", wevt, revt);
 	all_events[0] = wevt;
 	all_events[1] = revt;
-	events_count = 2;
+	all_events[2] = sevt;
+	events_count = EVENTS_RESERVED;
 }
 
 /** register a network tunnel event
@@ -104,7 +109,7 @@ void event_del_tunnel(unsigned char id)
 
 	trace_evt("id=0x%02x", id);
 
-	for (i=2, j=0; i<events_count; ++i) {
+	for (i=EVENTS_RESERVED, j=0; i<events_count; ++i) {
 		if (evtid_to_tunid[i] == id)
 			++j;
 		else if (j)
@@ -144,21 +149,21 @@ int event_wait(tunnel_t **out_tun, HANDLE *out_h)
 	if (ret == WAIT_TIMEOUT)
 		return EVT_PING;
 
-	ret -= WAIT_OBJECT_0;
-	trace_evt("off=%i --> 0x%x (evt=0x%x)", off, ret, all_events[off+ret]);
+	ret = ret - WAIT_OBJECT_0 + off;
+	trace_evt("off=%i --> 0x%x (evt=0x%x)", off, ret, all_events[ret]);
 
-	if (ret == 0)
-		return (off == 0 ? EVT_CHAN_WRITE : EVT_CHAN_READ);
+	switch (ret) {
+		case 0: return EVT_CHAN_WRITE;
+		case 1: return EVT_CHAN_READ;
+		case 2: return EVT_SHUTDOWN;
+	}
 
-	if ((ret == 1) && (off == 0))
-		return EVT_CHAN_READ;
-
-	tun = tunnel_lookup(evtid_to_tunid[off+ret]);
+	tun = tunnel_lookup(evtid_to_tunid[ret]);
 	if (!tun)
-		return error("invalid tunnel event 0x%02x", evtid_to_tunid[off+ret]);
+		return error("invalid tunnel event 0x%02x", evtid_to_tunid[ret]);
 
 	*out_tun = tun;
-	*out_h   = all_events[off+ret];
+	*out_h   = all_events[ret];
 	return EVT_TUNNEL;
 }
 

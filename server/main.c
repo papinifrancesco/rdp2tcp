@@ -36,21 +36,31 @@
 #include <stdio.h>
 #include <time.h>
 
-void bye(void)
-{
-	channel_kill();
-	tunnels_kill();
-	net_exit();
-	exit(0);
-}
+/** 1 once the user asked to stop */
+static volatile LONG killme = 0;
+/** signalled along with killme, to wake up the main thread */
+static HANDLE shutdown_evt;
 
+/**
+ * windows runs this in a thread of its own, while the main one may be using
+ * the channel and the tunnels: only ask the main thread to stop
+ */
 static BOOL WINAPI on_signal(DWORD sig)
 {
 	switch (sig) {
 		case CTRL_C_EVENT:
 		case CTRL_BREAK_EVENT:
 		case CTRL_CLOSE_EVENT:
-			bye();
+			// asked twice, the main thread is stuck: let windows end the process
+			if (InterlockedExchange(&killme, 1))
+				return FALSE;
+
+			SetEvent(shutdown_evt);
+
+			/* the process is terminated as soon as this returns, or after 5
+			 * seconds: leave the main thread the time to stop the children */
+			if (sig == CTRL_CLOSE_EVENT)
+				Sleep(5000);
 			return TRUE;
 	}
 
@@ -61,6 +71,12 @@ static void setup(void)
 {
 	print_init();
 	net_init();
+
+	shutdown_evt = CreateEvent(NULL, TRUE, FALSE, NULL);
+	if (!shutdown_evt) {
+		syserror("CreateEvent");
+		exit(1);
+	}
 	SetConsoleCtrlHandler(on_signal, TRUE);
 }
 
@@ -100,13 +116,13 @@ int main(int argc, char **argv)
 	setup();
 
 	do {
-		if (channel_init(chan_name))
+		if (channel_init(chan_name, shutdown_evt))
 			break;
 
 		ret = ping(&now);
 
 		// I/O loop
-		while (ret >= 0) {
+		while ((ret >= 0) && !killme) {
 
 			switch (event_wait(&tun, &h)) {
 
@@ -138,7 +154,7 @@ int main(int argc, char **argv)
 					}
 					break;
 
-				default:
+				default: // error or EVT_SHUTDOWN
 					ret = -1;
 
 			}
@@ -150,22 +166,19 @@ int main(int argc, char **argv)
 		/* Every tunnel still open at this point -- its socket or spawned
 		 * process, its pipe handles, its event-array slots -- belongs to
 		 * the connection that just died. channel_init() on the next pass
-		 * calls events_init(), which resets events_count back to 2 and so
+		 * calls events_init(), which starts over with an empty array and so
 		 * forgets where those slots were, but does nothing to actually
 		 * close them: they'd survive as untracked state, with nothing
 		 * left driving their I/O. Found live: a channel bounce under load
 		 * followed several minutes later by "GetOverlappedResult: the
 		 * handle is invalid" and a permanent freeze, consistent with
-		 * exactly this. tunnels_kill() already does the right cleanup --
-		 * bye() uses it on exit -- it just also belongs here, on every
-		 * reconnect, not only on the last one. */
+		 * exactly this. So the cleanup belongs here, on every reconnect
+		 * and not only on exit. */
 		tunnels_kill();
 
-		Sleep(1000);
+	} while (WaitForSingleObject(shutdown_evt, 1000) == WAIT_TIMEOUT);
 
-	} while (1);
-
-	bye();
+	net_exit();
 	return 0;
 }
 
