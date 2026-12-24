@@ -282,6 +282,31 @@ int main(int argc, char **argv)
 		fail("expected R2TCMD_DATA back up the channel, got %d bytes", n);
 	}
 
+	/* --- 7a. a message the server does not finish -------------------
+	 * The client used to wait for the end of it, and nothing else worked
+	 * in the meantime: neither the controller, nor tunnels, nor Ctrl-C. */
+	{
+		/* 14 bytes: [length][DATA, tunnel id]["unfinish"], cut in the middle */
+		unsigned char part[] = "\x0e\0\0\0" "\0\0\0\x0a" "\x02\0" "unfinish";
+		DWORD w;
+
+		part[9] = tid;
+		WriteFile(child_in_w, part, 12, &w, NULL);
+		Sleep(300);
+
+		if (controller_cmd("l\n", reply, sizeof(reply)) > 0)
+			ok("controller still answers during an unfinished message");
+		else
+			fail("an unfinished message stalls the client");
+
+		WriteFile(child_in_w, part+12, 6, &w, NULL);
+		n = recv(t, reply, sizeof(reply)-1, 0);
+		if ((n == 8) && !memcmp(reply, "unfinish", 8))
+			ok("the message is delivered once finished");
+		else
+			fail("the end of the message was lost, got %d bytes", n);
+	}
+
 	closesocket(t);
 
 	/* --- 7b. peer closes before the tunnel is up --------------------

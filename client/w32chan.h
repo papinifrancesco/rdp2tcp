@@ -43,11 +43,8 @@ HANDLE w32chan_read_evt(void);
 HANDLE w32chan_write_evt(void);
 
 /**
- * read exactly len bytes from the channel, blocking until they arrive
- * @return len on success, -1 on EOF or error
- * @note this mirrors the blocking read() loop the POSIX client performs on
- *       its stdin: the reader thread only makes the wait possible, it does
- *       not change the framing semantics
+ * read up to len bytes from the channel, never blocking
+ * @return the size read, 0 if nothing is buffered, -1 on EOF or error
  */
 int w32chan_read(void *buf, unsigned int len);
 

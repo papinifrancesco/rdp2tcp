@@ -160,6 +160,7 @@ int  channel_init(void);
 void channel_kill(void);
 int  channel_is_connected(void);
 int  channel_read_event(void);
+void channel_idle(void);
 int  channel_want_write(void);
 void channel_write_event(void);
 int  channel_ping(void);

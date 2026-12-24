@@ -287,40 +287,26 @@ HANDLE w32chan_write_evt(void)
 
 int w32chan_read(void *buf, unsigned int len)
 {
-	char *ptr = (char *)buf;
-	unsigned int got = 0, n;
+	unsigned int n;
 	int dead;
 
-	while (got < len) {
+	EnterCriticalSection(&vcp.rd.lock);
 
-		EnterCriticalSection(&vcp.rd.lock);
-
-		n = vcp.rd.used;
-		if (n > len - got)
-			n = len - got;
-
-		if (n) {
-			memcpy(ptr + got, vcp.rd.data, n);
-			chanbuf_drop(&vcp.rd, n);
-			got += n;
-		}
-
-		/* only stop signalling once the FIFO is drained *and* still alive */
-		if (!vcp.rd.used && !vcp.rd.err)
-			ResetEvent(vcp.rd.evt);
-
-		dead = (!n && vcp.rd.err);
-
-		LeaveCriticalSection(&vcp.rd.lock);
-
-		if (dead)
-			return -1;
-
-		if (!n)
-			WaitForSingleObject(vcp.rd.evt, INFINITE);
+	n = (vcp.rd.used < len ? vcp.rd.used : len);
+	if (n) {
+		memcpy(buf, vcp.rd.data, n);
+		chanbuf_drop(&vcp.rd, n);
 	}
 
-	return (int)len;
+	/* only stop signalling once the FIFO is drained *and* still alive */
+	if (!vcp.rd.used && !vcp.rd.err)
+		ResetEvent(vcp.rd.evt);
+
+	dead = (!n && vcp.rd.err);
+
+	LeaveCriticalSection(&vcp.rd.lock);
+
+	return dead ? -1 : (int)n;
 }
 
 int w32chan_write(const void *buf, unsigned int len)

@@ -39,6 +39,11 @@ extern int debug_level;
 typedef struct _vchannel {
 	time_t ts;      /**< timestamp of last channel activity */
 	int last_state; /**< virtual channel previous state */
+	time_t last_read;      /**< timestamp of last read, valid or not */
+	unsigned int hdr;      /**< length of the next message, maybe incomplete */
+	unsigned int hdr_len;  /**< size of hdr received so far */
+	unsigned int msg_left; /**< size of the current message still to come */
+	int bad;               /**< 1 if the current message is being dropped */
 	iobuf_t ibuf;   /**< input buffer */
 	iobuf_t obuf;   /**< output buffer */
 } vchannel_t;
@@ -48,6 +53,9 @@ static vchannel_t vc;
 /** size of one channel read, whatever length the server announced */
 #define CHAN_READ_SIZE (64*1024)
 
+/** the channel is considered dead after this delay without data, in seconds */
+#define CHAN_TIMEOUT (RDP2TCP_PING_DELAY + 4)
+
 /**
  * initialize TS virtual channel
  */
@@ -55,7 +63,7 @@ int channel_init(void)
 {
 	trace_chan("");
 
-	vc.ts = 0;
+	memset(&vc, 0, sizeof(vc));
 	vc.last_state = -1;
 	iobuf_init2(&vc.ibuf, &vc.obuf, "chan");
 
@@ -92,7 +100,7 @@ int channel_is_connected(void)
 
 	time(&now);
 
-	connected = (vc.ts && (vc.ts + RDP2TCP_PING_DELAY + 4 > now));
+	connected = (vc.ts && (vc.ts + CHAN_TIMEOUT > now));
 	//trace_chan(connected ? "yes" : "no");
 
 	if (vc.last_state != connected) {
@@ -104,97 +112,137 @@ int channel_is_connected(void)
 }
 
 /**
+ * read what the RDP client has already sent, without waiting for more
+ * @param[out] buf output buffer
+ * @param[in] len size of buf
+ * @return the size read (0 if nothing was available), -1 if the channel is dead
+ */
+static int channel_read(void *buf, unsigned int len)
+{
+#ifdef _WIN32
+	int r;
+
+	r = w32chan_read(buf, len);
+	if (r < 0)
+		error("channel pipe closed");
+
+	return r;
+#else
+	ssize_t r;
+
+	// called once per select(), so that it cannot block
+	r = read(RDP_FD_IN, buf, len);
+	if (r > 0)
+		return (int) r;
+
+	if (r == 0)
+		return error("channel closed");
+
+	if ((errno == EINTR) || (errno == EAGAIN))
+		return 0;
+
+	return error("failed to read from channel pipe (%s)", strerror(errno));
+#endif
+}
+
+/**
  * handle virtual channel read-event
  * @return 0 on success
+ * @note a message may never be completed by the server, so this only handles
+ *       the part which is available and never waits for the remaining one
  */
 int channel_read_event(void)
 {
-	ssize_t r;
 	char *ptr;
-	unsigned int msglen, avail;
-	int bad;
-	
+	unsigned int avail;
+	int r;
+
 	//trace_chan("");
 
-#ifdef _WIN32
-	/* the reader thread already did the blocking pipe I/O for us */
-	r = w32chan_read(&msglen, 4);
-	if (r < 0)
-		goto chan_read_err;
-#else
-	ptr = (char *)&msglen;
-	avail = 4;
-	do {
-		r = read(RDP_FD_IN, ptr, avail);
-		if (r <= 0)
-			goto chan_read_err;
-		ptr += r;
-		avail -= r;
-	} while (avail > 0);
-#endif
+	time(&vc.last_read);
 
-	/* msglen comes from the RDP server and can be anything up to 4GB: never
-	 * allocate or add it up as is, read and parse by bounded chunks */
-	bad = 0;
-	while (msglen > 0) {
+	if (!vc.msg_left) {
 
-		avail = (msglen < CHAN_READ_SIZE ? msglen : CHAN_READ_SIZE);
-		ptr = iobuf_reserve(&vc.ibuf, avail, NULL);
-		if (!ptr)
-			return error("failed to reserve channel memory");
+		// message length, in host byte order
+		r = channel_read(((char *)&vc.hdr) + vc.hdr_len,
+								sizeof(vc.hdr) - vc.hdr_len);
+		if (r < 0)
+			return -1;
 
-#ifdef _WIN32
-		r = w32chan_read(ptr, avail);
-#else
-		r = read(RDP_FD_IN, ptr, avail);
-#endif
-		if (r <= 0)
-			goto chan_read_err;
-
-#ifdef DEBUG
-		if (debug_level > 2) {
-			fputs("[in] ", stderr);
-			fprint_hex(ptr, r, stderr);
-			fputc('\n', stderr);
+		vc.hdr_len += (unsigned int)r;
+		if (vc.hdr_len == sizeof(vc.hdr)) {
+			vc.hdr_len = 0;
+			vc.msg_left = vc.hdr;
+			vc.bad = 0;
 		}
-#endif
 
-		print_xfer("chan", 'r', (unsigned int)r);
-
-		iobuf_commit(&vc.ibuf, (unsigned int)r);
-		msglen -= (unsigned int)r;
-
-		if (!bad && commands_parse(&vc.ibuf))
-			bad = 1;
-
-		/* the message boundaries are lost: drop everything up to the end of
-		 * this channel message. Keeping it would replay the commands that
-		 * precede the bad one each time something else is received. */
-		if (bad && (iobuf_datalen(&vc.ibuf) > 0))
-			iobuf_consume(&vc.ibuf, iobuf_datalen(&vc.ibuf));
+		return 0;
 	}
 
-	if (!bad) {
-		time(&vc.ts);
-	} else {
+	/* the length comes from the RDP server and can be anything up to 4GB:
+	 * never allocate or add it up as is, read and parse by bounded chunks */
+	avail = (vc.msg_left < CHAN_READ_SIZE ? vc.msg_left : CHAN_READ_SIZE);
+	ptr = iobuf_reserve(&vc.ibuf, avail, NULL);
+	if (!ptr)
+		return error("failed to reserve channel memory");
+
+	r = channel_read(ptr, avail);
+	if (r <= 0)
+		return r;
+
+#ifdef DEBUG
+	if (debug_level > 2) {
+		fputs("[in] ", stderr);
+		fprint_hex(ptr, r, stderr);
+		fputc('\n', stderr);
+	}
+#endif
+
+	print_xfer("chan", 'r', (unsigned int)r);
+
+	iobuf_commit(&vc.ibuf, (unsigned int)r);
+	vc.msg_left -= (unsigned int)r;
+
+	if (!vc.bad && commands_parse(&vc.ibuf)) {
 		/* tunnels may have lost data, so have the main loop close them all;
 		 * the next valid message connects the channel again */
 		error("invalid data received from the server, resetting tunnels");
+		vc.bad = 1;
 		vc.ts = 0;
 	}
 
-	return 0;
+	if (!vc.bad) {
+		vc.ts = vc.last_read;
+	} else if (iobuf_datalen(&vc.ibuf) > 0) {
+		/* the message boundaries are lost: drop everything up to the end of
+		 * this channel message. Keeping it would replay the commands that
+		 * precede the bad one each time something else is received. */
+		iobuf_consume(&vc.ibuf, iobuf_datalen(&vc.ibuf));
+	}
 
-chan_read_err:
-#ifdef _WIN32
-	error("channel pipe closed");
-#else
-	if (r < 0)
-		error("failed to read from channel pipe (%s)", strerror(errno));
-	else if (r == 0)
-		error("channel closed");
-#endif
-	return -1;
+	return 0;
+}
+
+/**
+ * handle the lack of data on the virtual channel
+ *
+ * Once nothing came for so long that the channel is considered dead, the end
+ * of a message left unfinished will not come either. Forget it, or it would
+ * swallow the beginning of what the next server sends.
+ */
+void channel_idle(void)
+{
+	if (!vc.hdr_len && !vc.msg_left && !iobuf_datalen(&vc.ibuf))
+		return;
+
+	if (time(NULL) < vc.last_read + CHAN_TIMEOUT)
+		return;
+
+	warn("dropped a message left unfinished by the server");
+	vc.hdr_len = 0;
+	vc.msg_left = 0;
+	if (iobuf_datalen(&vc.ibuf) > 0)
+		iobuf_consume(&vc.ibuf, iobuf_datalen(&vc.ibuf));
 }
 
 /**

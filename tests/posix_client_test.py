@@ -199,6 +199,29 @@ def test_huge_length(c):
 	c.sync()
 	assert c.p.poll() is None, c.log()[-300:]
 
+def test_unfinished_message(c):
+	_, s, tid = c.forward()
+	m = msg(DATA, tid, b'x' * 1000)
+	c.p.stdin.write(struct.pack('=I', len(m))[:2])
+	c.check()
+	c.p.stdin.write(struct.pack('=I', len(m))[2:] + m[:500])
+	c.check()
+	s.sendall(b'request')
+	assert c.recv(DATA), 'tunnel stalled'
+	c.p.stdin.write(m[500:])
+	assert read_all(s, 1000) == b'x' * 1000
+
+def test_abandoned_message(c):
+	# the server is given up after 34 seconds, then another one is started
+	_, s, tid = c.forward()
+	c.send(msg(DATA, tid, b'x' * 1000)[:500], total=5000)
+	assert read_all(s, timeout=40) == b''
+	c.sync()
+	c.send(msg(PING, 0))
+	c.check()
+	c.forward()[1].sendall(b'request')
+	assert c.recv(DATA)[2:] == b'request'
+
 def test_eof_in_message(c):
 	c.send(b'abc', total=100)
 	c.p.stdin.close()

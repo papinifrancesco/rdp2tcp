@@ -86,7 +86,7 @@ static void setup_signals(void)
 	memset(&sa, 0, sizeof(sa));
 	sigemptyset(&sa.sa_mask);
 
-	// no SA_RESTART: a blocking read or write on the channel must give up
+	// no SA_RESTART: a blocking write on the channel must give up
 	sa.sa_handler = handle_cleanup;
 	sigaction(SIGUSR1, &sa, NULL);
 	sigaction(SIGINT, &sa, NULL);
@@ -120,9 +120,7 @@ static BOOL WINAPI handle_console_ctrl(DWORD type)
 		case CTRL_LOGOFF_EVENT:
 		case CTRL_SHUTDOWN_EVENT:
 			killme = 1;
-			/* wakes mainloop() even if it's in an INFINITE wait (channel
-			 * not yet connected) rather than only being noticed next time
-			 * something else happens to wake it */
+			/* wakes mainloop() at once rather than when its wait times out */
 			if (shutdown_evt)
 				SetEvent(shutdown_evt);
 			return TRUE;
@@ -325,8 +323,8 @@ static void mainloop(void)
 			handles[n++] = (HANDLE) ns->sock.evt;
 		}
 
-		ret = WaitForMultipleObjects(n, handles, FALSE,
-											  state ? 1000 : INFINITE);
+		// a channel ping timeout can only be noticed if this gives up
+		ret = WaitForMultipleObjects(n, handles, FALSE, 1000);
 
 		if (ret == WAIT_FAILED) {
 			error("WaitForMultipleObjects error (%s)",
@@ -334,18 +332,22 @@ static void mainloop(void)
 			break;
 		}
 
-		if (ret == WAIT_TIMEOUT)
+		if (ret == WAIT_TIMEOUT) {
+			channel_idle();
 			continue;
+		}
 
 		if (state && channel_want_write() && w32chan_can_write())
 			channel_write_event();
 
 		/* the read event stays signalled while the bridge holds buffered
-		 * bytes, so one message per pass is enough -- we are woken again
+		 * bytes, so one read per pass is enough -- we are woken again
 		 * immediately if more remain */
 		if (WaitForSingleObject(channel_read_evt(), 0) == WAIT_OBJECT_0) {
 			if (channel_read_event() < 0)
 				break;
+		} else {
+			channel_idle();
 		}
 
 		list_for_each_safe(ns, bak, &all_sockets) {
@@ -478,6 +480,7 @@ static void mainloop(void)
 
 		if (ret == 0) {
 			// channel ping timeout
+			channel_idle();
 			continue;
 		}
 
@@ -487,6 +490,8 @@ static void mainloop(void)
 		if (FD_ISSET(RDP_FD_IN, &rfd)) {
 			if (channel_read_event() < 0)
 				break;
+		} else {
+			channel_idle();
 		}
 
 		list_for_each_safe(ns, bak, &all_sockets) {
