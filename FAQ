@@ -42,5 +42,6 @@ A: It is not expected to run fast ...
    compress/pack the file you are trying to upload (ex: upx)
 
 Q: Where can I find a precompiled rdp2tcp.exe server binary ?
-A: Precompiled binaries are not provided ... Use mingw32.
+A: Precompiled binaries are not provided ... Build it with mingw-w64,
+   see README.md.
 

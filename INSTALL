@@ -3,7 +3,7 @@
 
  - rdesktop dependencies
  - a compiler for the rdesktop host 
- - a compiler for Windows
+ - a compiler for Windows (mingw-w64)
 
 -[ steps ]-------------------------------------
 
@@ -21,8 +21,10 @@
 
 6) compile server
 
-   case 1: cross-compilation from UNIX, use mingw32
-           you may have to fix the compiler path in server/Makefile.mingw32
+   case 1: cross-compilation from UNIX, use mingw-w64
+           (package mingw64-gcc on Fedora, gcc-mingw-w64-x86-64 on Debian)
+           if your compiler is not named x86_64-w64-mingw32-gcc,
+           change CC in server/Makefile.mingw32
            run "make server-mingw32"
 
    case 2: compilation from Windows, use whatever you want ..
