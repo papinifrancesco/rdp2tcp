@@ -5,7 +5,8 @@
 rdp2tcp was created by **Nicolas Collignon**, who released it in 2010
 ([original project](http://rdp2tcp.sourceforge.net/)). The idea, the protocol
 and the foundations of this code are his, and we are grateful to him and to
-everyone who has improved it since.
+those who have improved it since: Gerardo Junior, VYSE V.E.O, Anton Sergeev and
+Oleksii Shevchuk.
 
 We carry the project on here as an independent repository, which leaves us free
 to choose its direction and to change it at our own pace. It keeps the original
