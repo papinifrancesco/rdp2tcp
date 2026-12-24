@@ -518,8 +518,14 @@ int tunnel_event(tunnel_t *tun, HANDLE h)
 		}
 	}
 
-	if (ret < 0)
+	if (ret < 0) {
+		/* The client only learns about it from here: a process usually closes
+		 * its pipes, hence an error, just before it is seen as terminated.
+		 * A failed connection was already reported by the answer to it. */
+		if (tun->connected)
+			return tunnel_close_event(tun);
 		tunnel_close(tun);
+	}
 
 	return 0;
 }
