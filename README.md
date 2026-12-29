@@ -1,6 +1,6 @@
-# rdp2tcp 0.1 (open tcp tunnel through rdp)
+# rdp2tcp 0.1 (open TCP tunnel through RDP)
 
- ![Diagram](http://i.imgur.com/7xTFXeq.png)
+![rdp2tcp architecture and data flow](docs/rdp2tcp-flow.svg)
 
 rdp2tcp was created by **Nicolas Collignon**, who released it in 2010
 ([original project](http://rdp2tcp.sourceforge.net/)). The idea, the protocol
@@ -12,192 +12,190 @@ We carry the project on here as an independent repository, which leaves us free
 to choose its direction and to change it at our own pace. It keeps the original
 license, the [GNU GPL v3](COPYING) or later.
 
-## clone
+## Clone
+
 ```sh
 git clone https://github.com/papinifrancesco/rdp2tcp.git [RDP2TCP FOLDER]
 cd [RDP2TCP FOLDER]
 ```
 
-## build
+## Build
+
 ```sh
-make client
-make server-mingw32
+make client          # Linux/POSIX client -> client/rdp2tcp
+make server-mingw32  # Windows server     -> server/rdp2tcp.exe
 ```
 
-The client needs gcc, and the Windows programs are cross-compiled with
+To use the Microsoft RDP client (`mstsc.exe`) on Windows instead of FreeRDP,
+also build the Windows client helper and the virtual channel plugin:
+
+```sh
+make client-mingw32  # -> client/rdp2tcp.exe
+make plugin-mingw32  # -> plugin/rdp2tcp_vc.dll
+```
+
+The POSIX client needs `gcc`, and the Windows binaries are cross-compiled with
 mingw-w64: install `mingw64-gcc` on Fedora or `gcc-mingw-w64-x86-64` on Debian
-and Ubuntu.
+and Ubuntu. See [plugin/README.md](plugin/README.md) for installing and
+configuring the `mstsc.exe` plugin.
 
-#### on local host linux
+## Quick start
+
+### Local host (Linux with FreeRDP)
 
 ```sh
-xfreerdp /u:[USER] /p:[PASSWORD] /v:[HOST] /rdp2tcp:[RDP2TCP FOLDER]/client/rdp2tcp 
+xfreerdp /u:[USER] /p:[PASSWORD] /v:[HOST] /rdp2tcp:[RDP2TCP FOLDER]/client/rdp2tcp
 ```
 
-#### on remote host windows 
+### Local host (Windows with mstsc.exe)
 
-Upload [RDP2TCP FOLDER]/server/rdp2tcp.exe file to remote host
+Register `plugin/rdp2tcp_vc.dll` with `client/rdp2tcp.exe` beside it, then
+connect normally with `mstsc.exe`. See [plugin/README.md](plugin/README.md) for
+the registry commands and optional logging.
 
-open cmd and run rdp2tcp.exe (it is not necessary to run with administrator privilege)
+### Remote host (Windows)
 
-### Controller:
+Upload `server/rdp2tcp.exe` to the remote Windows session and run it from
+`cmd.exe` (no administrator privileges are required).
 
-after you see the message "virtual channel connected" on your terminal. you can perform port forwarding using the tool: [RDP2TCP FOLDER]/tools/rdp2tcp.py
+### Controller
 
-> ./tools/rdp2tcp.py add forward [local addr] [local port] [remote addr] [remote port]
-
+Once you see `virtual channel connected` in the client output, manage tunnels
+with [tools/rdp2tcp.py](tools/rdp2tcp.py):
 
 ```sh
-./tools/rdp2tcp.py help # for more info
+./tools/rdp2tcp.py help
 ./tools/rdp2tcp.py add forward 127.0.0.1 10001 127.0.0.1 8000
 curl 127.0.0.1:10001
 ```
 
-read more: http://rdp2tcp.sourceforge.net/
+Other examples:
 
-### how this works:
-<pre>
-rdp2tcp is a tunneling tool on top of remote desktop protocol (RDP).
-It uses RDP virtual channel capabilities to multiplex several ports
-forwarding over an already established rdesktop session.
+```sh
+./tools/rdp2tcp.py add reverse 127.0.0.1 8080 0.0.0.0 9090
+./tools/rdp2tcp.py add process 127.0.0.1 4444 cmd.exe
+./tools/rdp2tcp.py add socks5  127.0.0.1 1080
+./tools/rdp2tcp.py info
+./tools/rdp2tcp.py del 127.0.0.1 10001
+```
 
-Available features:
- - tcp port forwarding
- - reverse tcp port forwarding
- - process stdin/out forwarding
- - SOCKS5 minimal support
+## How it works
 
-The code is splitted into 2 parts:
- - the client running on the rdesktop client side
- - the server running on the Terminal Server side
+rdp2tcp tunnels network streams and process I/O over an already established RDP
+session using a static virtual channel (`rdp2tcp`), so no additional ports need
+to be opened through the firewall.
 
-Once both rdp2tcp client and server are running, tunnels management is
-performed by the controller (on client side). The controller typically
-listen on localhost (port 8477) waiting for new tunnel registrations.
+Features:
 
+- TCP port forwarding (`t`)
+- Reverse TCP port forwarding (`r`)
+- Process stdin/stdout forwarding (`x`)
+- Minimal SOCKS5 proxy support (`s`)
 
--[ client (rdesktop side) ]--------------------
+### Data flow
 
-First of all, rdesktop must be compiled with OOP patch (see INSTALL).
-The OOP patch comes with a additional rdesktop command line option.
+The codebase is split into two cooperating programs bridged by the RDP client
+and server (see the [diagram](docs/rdp2tcp-flow.svg) above):
 
-  -r addin:NAME:HANDLER[:OPT1[:OPTN]]
+1. **Control plane (local)** — A controller such as
+   [tools/rdp2tcp.py](tools/rdp2tcp.py) connects to the client's TCP controller
+   socket (default `127.0.0.1:8477`) and sends newline-terminated ASCII commands
+   to add, list, or remove tunnels.
+2. **Client side** — The RDP client (`xfreerdp`, `mstsc.exe` via
+   `rdp2tcp_vc.dll`, or legacy patched `rdesktop`) spawns the rdp2tcp client
+   with anonymous pipes on its `stdin`/`stdout`. The client accepts local TCP
+   or SOCKS5 connections, assigns a 1-byte tunnel `id`, and multiplexes each
+   stream into framed messages on the pipe.
+3. **RDP virtual channel** — Messages travel bidirectionally inside the
+   encrypted RDP connection on the `"rdp2tcp"` static virtual channel, using the
+   frame layout `[4-byte length][cmd][id][payload]` with commands `CONN`,
+   `BIND`, `RCONN`, `DATA`, `CLOSE`, and a `PING` keepalive every 30 seconds.
+4. **Server side** — `server/rdp2tcp.exe` opens the `"rdp2tcp"` channel via
+   `wtsapi32.dll` (`WTSVirtualChannelOpen`), demultiplexes frames by `id`, and
+   uses asynchronous I/O to connect to target TCP hosts, bind reverse listeners,
+   or spawn child processes and relay their `stdin`/`stdout` back through the
+   channel.
 
-  NAME:    the name of the RDP virtual channel
-  HANDLER: the path of the executable which handle
-           the virtual channel.
-  OPT:     argument passed to HANDLER executable
+### Client usage and controller protocol
 
-The rdp2tcp client must be initialized when the rdesktop client starts.
+```text
+rdp2tcp [HOST [PORT]]
+```
 
-  rdesktop -r addin:rdp2tcp:/path/to/rdp2tcp <ip>
+- `HOST`: controller listen address (default `127.0.0.1`)
+- `PORT`: controller listen port (default `8477`)
 
-rdp2tcp client usage:
+Once started, connect to the controller port and send ASCII commands terminated
+by `\n`:
 
-  rdp2tcp [[HOST] PORT]
+| Command | Description |
+| --- | --- |
+| `l` | List managed tunnels and active connections |
+| `- LHOST LPORT` | Remove the tunnel bound at `LHOST:LPORT` |
+| `s LHOST LPORT` | Start a SOCKS5 proxy at `LHOST:LPORT` |
+| `x LHOST LPORT CMD` | Forward local `LHOST:LPORT` to `CMD` stdin/stdout on the server |
+| `t LHOST LPORT RHOST RPORT` | Forward local `LHOST:LPORT` to remote `RHOST:RPORT` |
+| `r LHOST LPORT RHOST RPORT` | Bind remote `RHOST:RPORT` and forward connections to local `LHOST:LPORT` |
 
-  HOST: rdp2tcp controller hostname or IP address (default is 127.0.0.1).
-  PORT: rdp2tcp controller port (default is 8477).
+### Server usage and upload helper
 
-Several instances of rdp2tcp client can be run on a single rdesktop session:
+```text
+rdp2tcp.exe [vname]
+```
 
-  rdesktop -r addin:rdp2tcp-1:/path/to/rdp2tcp:8477 \
-           -r addin:rdp2tcp-2:/path/to/rdp2tcp:8478 <ip>
+- `vname`: optional static virtual channel name (default `rdp2tcp`).
 
-After rdesktop is started with rdp2tcp channel configured, port forwarding
-can be configured by connecting to the controller and sending commands.
-All commands are ASCII and ends with a CR "\n".
+If RDP file sharing and clipboard redirection are disabled by policy,
+[tools/rdpupload](tools/rdpupload) can encode `server/rdp2tcp.exe` into X11
+keystroke sequences played back with `xte`
+([xautomation](http://hoopajoo.net/projects/xautomation.html)):
 
-  * List rdp2tcp managed sockets:
-      "l\n"
+1. Start the RDP session with the rdp2tcp client attached.
+2. Run `tools/rdpupload -x -f vb server/rdp2tcp.exe | xte` and focus the RDP
+   window within 5 seconds (keep it focused until typing finishes).
+3. Run the uploaded VBScript on the remote host to decode `rdp2tcp.exe`, then
+   start `rdp2tcp.exe`.
 
-  * Remove tunnel  
-      "- LHOST LPORT\n"
+### Legacy `rdesktop` support
 
-      LHOST: tunnel local host
-      LPORT: tunnel local port
+Older `rdesktop` versions require the out-of-process (OOP) virtual channel
+patch described in [INSTALL](INSTALL):
 
-  * Start SOCKS5 proxy
-      "s LHOST LPORT\n"
+```sh
+rdesktop -r addin:rdp2tcp:/path/to/rdp2tcp <host>
+```
 
-      LHOST: proxy local host
-      LPORT: proxy local port
+Multiple client instances can share one session on separate virtual channels
+and controller ports:
 
-  * stdin/stdout forwarding tunnel (bind on rdesktop)
-      "x LHOST LPORT CMD\n"
+```sh
+rdesktop -r addin:rdp2tcp-1:/path/to/rdp2tcp:127.0.0.1:8477 \
+         -r addin:rdp2tcp-2:/path/to/rdp2tcp:127.0.0.1:8478 <host>
+```
 
-      LHOST: local listener host
-      LPORT: local listener port
-      CMD:   command line to execute on Terminal Server host
+For common troubleshooting questions, see [FAQ](FAQ).
 
-  * TCP forwarding tunnel (bind on rdesktop)
-      "t LHOST LPORT RHOST RPORT\n"
+## Development
 
-      LHOST: local listener host
-      LPORT: local listener port
-      RHOST: remote target host
-      RPORT: remote target port
+- Enable `-DDEBUG` in the relevant `Makefile` for debug logging.
+- Use [client/memcheck.sh](client/memcheck.sh) to run the client under
+  `valgrind` as an RDP channel wrapper.
+- Generate Doxygen documentation with:
+  - `doxygen Doxyfile-client` → `docs/client/html`
+  - `doxygen Doxyfile-server` → `docs/server/html`
+- Environment variables:
+  - `DEBUG`: verbosity from `-1` to `2`
+  - `TRACE`: hex bitmask (`00` to `ff`) selecting function traces:
 
-  * TCP reverse-connect tunnel (bind on Terminal Server)
-      "r LHOST LPORT RHOST RPORT\n"
+| Bit | Subsystem |
+| --- | --- |
+| 0 | I/O buffer management |
+| 1 | Network sockets |
+| 2 | RDP virtual channel |
+| 3 | Event loop |
+| 4 | Processes |
+| 5 | rdp2tcp controller |
+| 6 | Tunnel management |
+| 7 | SOCKS5 protocol |
 
-      LHOST: local target host
-      LPORT: local target port
-      RHOST: remote listener host
-      RPORT: remote listener port
-
-rdp2tcp.py (located in "tools" folder) can be used to manage tunnels with
-simple command lines.
-ex: "rdp2tcp.py add forward LHOST LPORT RHOST RPORT"
-
-
--[ server (Terminal Server side) ]-------------
-
-Before starting the rdp2tcp server, you must be logged on the Terminal Server
-with one or more rdp2tcp clients attached to rdesktop.
-
-The rdp2tcp server won't magically appear on the Terminal Server. So the
-rdp2tcp.exe executable must be first uploaded.
-
-rdp2tcp.exe doesn't require to be run with a privileged Windows account.
-
-Terminal Server policy may block file sharing through the RDP session.
-Thus you may have to find a way to upload the .exe binary on the remote
-system. The binary can be uploaded by scripting the TS input.
-
-Uploading binary data to the server can be automated by encoding data to
-key stroke sequences that will be given to rdesktop as keyboard input.
-
-The rdpupload script (located in "tools" folder) generates a X11 script.
-xte (http://hoopajoo.net/projects/xautomation.html) run the X11 script.
-
-  1) start rdesktop with rdp2tcp client
-  2) tools/rdpupload -x -f vb server/rdp2tcp.exe | xte"
-  3) focus on the rdesktop window within 5 seconds
-  4) xte will feed rdesktop with keyboard input. focused window must
-     not change or you may get some trouble :)
-  5) run the Visual Basic script uploaded by xte.
-  6) run rdp2tcp server by using the executable generated by the
-     Visual Basic script.
-
-
--[ dev ]---------------------------------------
-
- - edit Makefile / enable -DDEBUG
- - use client/memcheck.sh to use valgrind as a RDP channel wrapper
- - doxygen can be used to generate the project documentation
-     "doxygen Doxyfile-client" --> docs/client/html
-     "doxygen Doxyfile-server" --> docs/server/html
- - export DEBUG (-1 to 2) environment variable to print debug statements
- - export TRACE (00 to ff) environment variable to print function traces
-
-	bit 0: I/O buffer management
-       1: network socket  
-       2: RDP virtual channel
-       3: events loop
-       4: process 
-       5: rdp2tcp controller
-       6: tunnel management
-       7: SOCKS5 protocol
-
-</pre>
+Original project documentation: http://rdp2tcp.sourceforge.net/

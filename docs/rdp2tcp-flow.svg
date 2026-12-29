@@ -1,0 +1,668 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 568" width="1240" height="568" role="img" aria-labelledby="title desc">
+  <title id="title">rdp2tcp architecture and data flow</title>
+  <desc id="desc">Animated diagram showing how rdp2tcp multiplexes forward TCP, SOCKS5, reverse TCP, and child process streams between a local host and a remote Windows host over a single RDP static virtual channel named rdp2tcp.</desc>
+
+  <defs>
+    <marker id="arr-blue-r" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M1,1.5 L7,4 L1,6.5 z" class="m-blue"/>
+    </marker>
+    <marker id="arr-blue-l" viewBox="0 0 8 8" refX="1" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M7,1.5 L1,4 L7,6.5 z" class="m-blue"/>
+    </marker>
+    <marker id="arr-em-r" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M1,1.5 L7,4 L1,6.5 z" class="m-em"/>
+    </marker>
+    <marker id="arr-em-l" viewBox="0 0 8 8" refX="1" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M7,1.5 L1,4 L7,6.5 z" class="m-em"/>
+    </marker>
+    <marker id="arr-vio-r" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M1,1.5 L7,4 L1,6.5 z" class="m-vio"/>
+    </marker>
+    <marker id="arr-vio-l" viewBox="0 0 8 8" refX="1" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M7,1.5 L1,4 L7,6.5 z" class="m-vio"/>
+    </marker>
+    <marker id="arr-amb-r" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M1,1.5 L7,4 L1,6.5 z" class="m-amb"/>
+    </marker>
+    <marker id="arr-ind-r" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M1,1.5 L7,4 L1,6.5 z" class="m-ind"/>
+    </marker>
+    <marker id="arr-ind-l" viewBox="0 0 8 8" refX="1" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M7,1.5 L1,4 L7,6.5 z" class="m-ind"/>
+    </marker>
+  </defs>
+
+  <style>
+    .sans {
+      font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    }
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    }
+
+    /* Light theme (default) */
+    .canvas { fill: #ffffff; stroke: #d0d7de; stroke-width: 1; }
+    .zone { fill: #f6f8fa; stroke: #d0d7de; stroke-width: 1.2; }
+    .box { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.2; }
+    .box-dashed { fill: #ffffff; stroke: #b8c0cc; stroke-width: 1.1; stroke-dasharray: 4 3; }
+    .subpill { fill: #f6f8fa; stroke: #e1e6ec; stroke-width: 1; }
+    .subpill-blue { fill: #eff6ff; stroke: #bfdbfe; stroke-width: 1; }
+    .subpill-em { fill: #ecfdf5; stroke: #a7f3d0; stroke-width: 1; }
+    .subpill-vio { fill: #f5f3ff; stroke: #ddd6fe; stroke-width: 1; }
+    .subpill-amb { fill: #fffbeb; stroke: #fde68a; stroke-width: 1; }
+    .subpill-ind { fill: #eef2ff; stroke: #c7d2fe; stroke-width: 1; }
+    .sheath { fill: #eef2ff; stroke: #6366f1; stroke-width: 1.8; stroke-dasharray: 8 5; }
+    .sheath-glow { fill: none; stroke: #818cf8; stroke-width: 5; opacity: 0.16; }
+    .enc-badge { fill: #eef2ff; stroke: #c7d2fe; stroke-width: 1.2; }
+    .footer { fill: #f6f8fa; stroke: #d0d7de; stroke-width: 1; }
+    .divider { stroke: #e1e6ec; stroke-width: 1; }
+    .divider-ind { stroke: #c7d2fe; stroke-width: 1; stroke-dasharray: 4 4; }
+
+    .t-title { fill: #1f2328; font-size: 19px; font-weight: 700; }
+    .t-sub { fill: #57606a; font-size: 12px; }
+    .t-zone { fill: #1f2328; font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em; }
+    .t-zone-sub { fill: #57606a; font-size: 10.5px; }
+    .t-head { fill: #1f2328; font-size: 12px; font-weight: 700; }
+    .t-head-sm { fill: #1f2328; font-size: 11px; font-weight: 700; }
+    .t-body { fill: #57606a; font-size: 10px; }
+    .t-code { fill: #3b424c; font-size: 9.2px; }
+    .t-micro { fill: #57606a; font-size: 8.6px; }
+    .t-lbl { fill: #424a53; font-size: 9.5px; font-weight: 600; }
+    .t-ind { fill: #4338ca; }
+    .t-ind-lbl { fill: #3730a3; font-size: 10.5px; font-weight: 700; }
+    .t-pkt { fill: #ffffff; font-size: 8.2px; font-weight: 700; }
+
+    .c-blue { fill: #2563eb; }
+    .c-em { fill: #059669; }
+    .c-vio { fill: #7c3aed; }
+    .c-amb { fill: #d97706; }
+    .c-ind { fill: #4f46e5; }
+    .m-blue { fill: #2563eb; }
+    .m-em { fill: #059669; }
+    .m-vio { fill: #7c3aed; }
+    .m-amb { fill: #d97706; }
+    .m-ind { fill: #4f46e5; }
+
+    .w-blue { stroke: #2563eb; stroke-width: 1.8; fill: none; stroke-dasharray: 5 4; }
+    .w-em { stroke: #059669; stroke-width: 1.8; fill: none; stroke-dasharray: 5 4; }
+    .w-vio { stroke: #7c3aed; stroke-width: 1.8; fill: none; stroke-dasharray: 5 4; }
+    .w-amb { stroke: #d97706; stroke-width: 1.7; fill: none; stroke-dasharray: 4 3; }
+    .w-ind { stroke: #4f46e5; stroke-width: 1.8; fill: none; stroke-dasharray: 5 4; }
+    .rail { stroke: #6366f1; stroke-width: 1.6; fill: none; opacity: 0.72; }
+
+    .f-len { fill: #e2e8f0; stroke: #cbd5e1; stroke-width: 1; }
+    .f-cmd { fill: #e0e7ff; stroke: #c7d2fe; stroke-width: 1; }
+    .f-id  { fill: #dbeafe; stroke: #bfdbfe; stroke-width: 1; }
+    .f-pay { fill: #d1fae5; stroke: #a7f3d0; stroke-width: 1; }
+    .t-frame { fill: #1f2328; font-size: 9px; font-weight: 600; }
+
+    /* Dark theme */
+    @media (prefers-color-scheme: dark) {
+      .canvas { fill: #0d1117; stroke: #30363d; }
+      .zone { fill: #161b22; stroke: #30363d; }
+      .box { fill: #0d1117; stroke: #30363d; }
+      .box-dashed { fill: #0d1117; stroke: #3d444d; }
+      .subpill { fill: #161b22; stroke: #30363d; }
+      .subpill-blue { fill: #112240; stroke: #1d4ed8; }
+      .subpill-em { fill: #0b2920; stroke: #047857; }
+      .subpill-vio { fill: #20153a; stroke: #6d28d9; }
+      .subpill-amb { fill: #2b1d09; stroke: #b45309; }
+      .subpill-ind { fill: #191d3b; stroke: #4338ca; }
+      .sheath { fill: #151936; stroke: #818cf8; }
+      .sheath-glow { stroke: #6366f1; opacity: 0.24; }
+      .enc-badge { fill: #191d3b; stroke: #4338ca; }
+      .footer { fill: #161b22; stroke: #30363d; }
+      .divider { stroke: #2b313a; }
+      .divider-ind { stroke: #3730a3; }
+
+      .t-title { fill: #e6edf3; }
+      .t-sub { fill: #8b949e; }
+      .t-zone { fill: #e6edf3; }
+      .t-zone-sub { fill: #8b949e; }
+      .t-head { fill: #e6edf3; }
+      .t-head-sm { fill: #e6edf3; }
+      .t-body { fill: #8b949e; }
+      .t-code { fill: #c9d1d9; }
+      .t-micro { fill: #8b949e; }
+      .t-lbl { fill: #c9d1d9; }
+      .t-ind { fill: #a5b4fc; }
+      .t-ind-lbl { fill: #c7d2fe; }
+      .t-pkt { fill: #0d1117; }
+
+      .c-blue { fill: #60a5fa; }
+      .c-em { fill: #34d399; }
+      .c-vio { fill: #a78bfa; }
+      .c-amb { fill: #fbbf24; }
+      .c-ind { fill: #818cf8; }
+      .m-blue { fill: #60a5fa; }
+      .m-em { fill: #34d399; }
+      .m-vio { fill: #a78bfa; }
+      .m-amb { fill: #fbbf24; }
+      .m-ind { fill: #818cf8; }
+
+      .w-blue { stroke: #60a5fa; }
+      .w-em { stroke: #34d399; }
+      .w-vio { stroke: #a78bfa; }
+      .w-amb { stroke: #fbbf24; }
+      .w-ind { stroke: #818cf8; }
+      .rail { stroke: #818cf8; }
+
+      .f-len { fill: #21262d; stroke: #3d444d; }
+      .f-cmd { fill: #1e1b4b; stroke: #4338ca; }
+      .f-id  { fill: #172554; stroke: #1d4ed8; }
+      .f-pay { fill: #064e3b; stroke: #047857; }
+      .t-frame { fill: #e6edf3; }
+    }
+
+    /* Animations */
+    @keyframes dash-fwd {
+      from { stroke-dashoffset: 18; }
+      to   { stroke-dashoffset: 0; }
+    }
+    @keyframes dash-rev {
+      from { stroke-dashoffset: 0; }
+      to   { stroke-dashoffset: 18; }
+    }
+    @keyframes dash-sheath {
+      from { stroke-dashoffset: 26; }
+      to   { stroke-dashoffset: 0; }
+    }
+    @keyframes pulse-dot {
+      0%, 100% { transform: scale(1); opacity: 0.9; }
+      50%      { transform: scale(1.22); opacity: 1; }
+    }
+    @keyframes pulse-ring {
+      0%   { transform: scale(0.9); opacity: 0.65; }
+      100% { transform: scale(2.4); opacity: 0; }
+    }
+
+    /* Short wire dots: outer g sits at center of wire for crisp static fallback */
+    @keyframes dot-gap1-r {
+      0%   { transform: translate(-18px, 0px); opacity: 0; }
+      15%  { opacity: 1; }
+      85%  { opacity: 1; }
+      100% { transform: translate(18px, 0px); opacity: 0; }
+    }
+    @keyframes dot-gap1-l {
+      0%   { transform: translate(18px, 0px); opacity: 0; }
+      15%  { opacity: 1; }
+      85%  { opacity: 1; }
+      100% { transform: translate(-18px, 0px); opacity: 0; }
+    }
+    @keyframes dot-gap2-r {
+      0%   { transform: translate(-18px, 0px); opacity: 0; }
+      15%  { opacity: 1; }
+      85%  { opacity: 1; }
+      100% { transform: translate(18px, 0px); opacity: 0; }
+    }
+    @keyframes dot-gap2-l {
+      0%   { transform: translate(18px, 0px); opacity: 0; }
+      15%  { opacity: 1; }
+      85%  { opacity: 1; }
+      100% { transform: translate(-18px, 0px); opacity: 0; }
+    }
+    @keyframes dot-gap3-r {
+      0%   { transform: translate(-14px, 0px); opacity: 0; }
+      15%  { opacity: 1; }
+      85%  { opacity: 1; }
+      100% { transform: translate(14px, 0px); opacity: 0; }
+    }
+    @keyframes dot-gap3-l {
+      0%   { transform: translate(14px, 0px); opacity: 0; }
+      15%  { opacity: 1; }
+      85%  { opacity: 1; }
+      100% { transform: translate(-14px, 0px); opacity: 0; }
+    }
+    @keyframes dot-gap4-r {
+      0%   { transform: translate(-15px, 0px); opacity: 0; }
+      15%  { opacity: 1; }
+      85%  { opacity: 1; }
+      100% { transform: translate(15px, 0px); opacity: 0; }
+    }
+    @keyframes dot-gap4-l {
+      0%   { transform: translate(15px, 0px); opacity: 0; }
+      15%  { opacity: 1; }
+      85%  { opacity: 1; }
+      100% { transform: translate(-15px, 0px); opacity: 0; }
+    }
+
+    /* Channel rail packets (span 524..752 = 228px, each outer g offset to its static rest X) */
+    @keyframes pkt-r-548 {
+      0%   { transform: translate(-24px, 0px); opacity: 0; }
+      8%   { opacity: 1; }
+      92%  { opacity: 1; }
+      100% { transform: translate(200px, 0px); opacity: 0; }
+    }
+    @keyframes pkt-r-606 {
+      0%   { transform: translate(-82px, 0px); opacity: 0; }
+      8%   { opacity: 1; }
+      92%  { opacity: 1; }
+      100% { transform: translate(142px, 0px); opacity: 0; }
+    }
+    @keyframes pkt-r-664 {
+      0%   { transform: translate(-140px, 0px); opacity: 0; }
+      8%   { opacity: 1; }
+      92%  { opacity: 1; }
+      100% { transform: translate(84px, 0px); opacity: 0; }
+    }
+    @keyframes pkt-r-718 {
+      0%   { transform: translate(-194px, 0px); opacity: 0; }
+      8%   { opacity: 1; }
+      92%  { opacity: 1; }
+      100% { transform: translate(30px, 0px); opacity: 0; }
+    }
+
+    @keyframes pkt-l-718 {
+      0%   { transform: translate(30px, 0px); opacity: 0; }
+      8%   { opacity: 1; }
+      92%  { opacity: 1; }
+      100% { transform: translate(-194px, 0px); opacity: 0; }
+    }
+    @keyframes pkt-l-664 {
+      0%   { transform: translate(84px, 0px); opacity: 0; }
+      8%   { opacity: 1; }
+      92%  { opacity: 1; }
+      100% { transform: translate(-140px, 0px); opacity: 0; }
+    }
+    @keyframes pkt-l-606 {
+      0%   { transform: translate(142px, 0px); opacity: 0; }
+      8%   { opacity: 1; }
+      92%  { opacity: 1; }
+      100% { transform: translate(-82px, 0px); opacity: 0; }
+    }
+    @keyframes pkt-l-548 {
+      0%   { transform: translate(200px, 0px); opacity: 0; }
+      8%   { opacity: 1; }
+      92%  { opacity: 1; }
+      100% { transform: translate(-24px, 0px); opacity: 0; }
+    }
+
+    .anim-dash-r { animation: dash-fwd 1.3s linear infinite; }
+    .anim-dash-l { animation: dash-rev 1.3s linear infinite; }
+    .anim-dash-ctrl { animation: dash-fwd 2.2s linear infinite; }
+    .anim-sheath { animation: dash-sheath 2.8s linear infinite; }
+
+    .anim-pulse { transform-box: fill-box; transform-origin: center; animation: pulse-dot 2.4s ease-in-out infinite; }
+    .anim-ring  { transform-box: fill-box; transform-origin: center; animation: pulse-ring 2.4s ease-out infinite; }
+
+    .d-g1-blue { animation: dot-gap1-r 2.0s linear infinite; }
+    .d-g1-em   { animation: dot-gap1-l 2.2s linear infinite; }
+    .d-g1-vio  { animation: dot-gap1-r 2.4s linear infinite; }
+    .d-g1-amb  { animation: dot-gap1-r 3.2s linear infinite; }
+
+    .d-g2-r { animation: dot-gap2-r 1.9s linear infinite; }
+    .d-g2-l { animation: dot-gap2-l 2.1s linear infinite; }
+    .d-g3-r { animation: dot-gap3-r 1.9s linear infinite; }
+    .d-g3-l { animation: dot-gap3-l 2.1s linear infinite; }
+
+    .d-g4-blue { animation: dot-gap4-r 2.0s linear infinite; }
+    .d-g4-em   { animation: dot-gap4-l 2.2s linear infinite; }
+    .d-g4-vio  { animation: dot-gap4-r 2.4s linear infinite; }
+
+    .p-r1 { animation: pkt-r-548 5.2s linear -0.6s infinite; }
+    .p-r2 { animation: pkt-r-606 5.2s linear -1.9s infinite; }
+    .p-r3 { animation: pkt-r-664 5.2s linear -3.2s infinite; }
+    .p-r4 { animation: pkt-r-718 5.2s linear -4.4s infinite; }
+
+    .p-l1 { animation: pkt-l-718 5.2s linear -0.6s infinite; }
+    .p-l2 { animation: pkt-l-664 5.2s linear -1.9s infinite; }
+    .p-l3 { animation: pkt-l-606 5.2s linear -3.2s infinite; }
+    .p-l4 { animation: pkt-l-548 5.2s linear -4.4s infinite; }
+
+    @media (prefers-reduced-motion: reduce) {
+      .anim-dash-r, .anim-dash-l, .anim-dash-ctrl, .anim-sheath,
+      .anim-pulse, .anim-ring,
+      .d-g1-blue, .d-g1-em, .d-g1-vio, .d-g1-amb,
+      .d-g2-r, .d-g2-l, .d-g3-r, .d-g3-l,
+      .d-g4-blue, .d-g4-em, .d-g4-vio,
+      .p-r1, .p-r2, .p-r3, .p-r4,
+      .p-l1, .p-l2, .p-l3, .p-l4 {
+        animation: none !important;
+      }
+      .anim-ring { opacity: 0 !important; }
+    }
+  </style>
+
+  <!-- Outer card -->
+  <rect x="0.5" y="0.5" width="1239" height="567" rx="14" class="canvas"/>
+
+  <!-- Header -->
+  <text x="28" y="38" class="sans t-title">rdp2tcp — Architecture &amp; Data Flow</text>
+  <text x="28" y="58" class="sans t-sub">Multiplexing TCP, reverse TCP, SOCKS5, and process streams over one RDP static virtual channel</text>
+
+  <!-- Legend (right-aligned with REMOTE HOST right edge 1216) -->
+  <g class="sans t-lbl" transform="translate(52, 0)">
+    <circle cx="722" cy="45" r="4.5" class="c-blue"/>
+    <text x="732" y="48.5">Fwd / SOCKS5 (#1)</text>
+
+    <circle cx="854" cy="45" r="4.5" class="c-em"/>
+    <text x="864" y="48.5">Reverse (#2)</text>
+
+    <circle cx="956" cy="45" r="4.5" class="c-vio"/>
+    <text x="966" y="48.5">Process (#3)</text>
+
+    <circle cx="1058" cy="45" r="4.5" class="c-amb"/>
+    <text x="1068" y="48.5">Control / PING (P)</text>
+  </g>
+
+  <!-- ==================== ZONE BACKGROUNDS ==================== -->
+  <rect x="24" y="82" width="494" height="402" rx="12" class="zone"/>
+  <text x="40" y="106" class="sans t-zone">LOCAL HOST</text>
+  <text x="122" y="106" class="sans t-zone-sub">·  Linux / Windows</text>
+
+  <rect x="758" y="82" width="458" height="402" rx="12" class="zone"/>
+  <text x="774" y="106" class="sans t-zone">REMOTE HOST</text>
+  <text x="872" y="106" class="sans t-zone-sub">·  Windows Terminal Server</text>
+
+  <!-- ==================== CHANNEL SHEATH (above zone borders, behind RDP Client/Server) ==================== -->
+  <rect x="494" y="194" width="288" height="148" rx="14" class="sheath-glow"/>
+  <rect x="494" y="194" width="288" height="148" rx="14" class="sheath anim-sheath"/>
+
+  <!-- ==================== ZONE 1: LOCAL HOST COMPONENTS ==================== -->
+  <!-- Col A: Local Apps & Controller -->
+  <!-- Box A1: Local App -->
+  <rect x="40" y="126" width="142" height="64" rx="8" class="box"/>
+  <rect x="40" y="132" width="4" height="52" rx="2" class="c-blue"/>
+  <text x="54" y="147" class="sans t-head">Local App</text>
+  <text x="54" y="163" class="sans t-body">curl, ssh, proxychains</text>
+  <text x="54" y="179" class="mono t-code">→ 127.0.0.1:LPORT</text>
+
+  <!-- Box A2: Local Service -->
+  <rect x="40" y="206" width="142" height="64" rx="8" class="box"/>
+  <rect x="40" y="212" width="4" height="52" rx="2" class="c-em"/>
+  <text x="54" y="227" class="sans t-head">Local Service</text>
+  <text x="54" y="243" class="sans t-body">reverse tunnel target</text>
+  <text x="54" y="259" class="mono t-code">LHOST:LPORT</text>
+
+  <!-- Box A3: Local Client -->
+  <rect x="40" y="286" width="142" height="64" rx="8" class="box"/>
+  <rect x="40" y="292" width="4" height="52" rx="2" class="c-vio"/>
+  <text x="54" y="307" class="sans t-head">Local Client</text>
+  <text x="54" y="323" class="sans t-body">process stdin / stdout</text>
+  <text x="54" y="339" class="mono t-code">→ 127.0.0.1:LPORT</text>
+
+  <!-- Box A4: Controller -->
+  <rect x="40" y="378" width="142" height="68" rx="8" class="box"/>
+  <rect x="40" y="384" width="4" height="56" rx="2" class="c-amb"/>
+  <text x="54" y="399" class="sans t-head">Controller</text>
+  <text x="54" y="416" class="mono t-code">tools/rdp2tcp.py</text>
+  <text x="54" y="432" class="mono t-code">TCP 127.0.0.1:8477</text>
+
+  <!-- Gap 1: Loopback TCP wires (x=182..226) -->
+  <text x="204" y="149" text-anchor="middle" class="mono t-micro">t / s</text>
+  <line x1="184" y1="158" x2="224" y2="158" class="w-blue anim-dash-r" marker-start="url(#arr-blue-l)" marker-end="url(#arr-blue-r)"/>
+  <g transform="translate(204, 158)"><circle r="3.3" class="c-blue d-g1-blue"/></g>
+
+  <text x="204" y="229" text-anchor="middle" class="mono t-micro">r</text>
+  <line x1="184" y1="238" x2="224" y2="238" class="w-em anim-dash-l" marker-start="url(#arr-em-l)" marker-end="url(#arr-em-r)"/>
+  <g transform="translate(204, 238)"><circle r="3.3" class="c-em d-g1-em"/></g>
+
+  <text x="204" y="309" text-anchor="middle" class="mono t-micro">x</text>
+  <line x1="184" y1="318" x2="224" y2="318" class="w-vio anim-dash-r" marker-start="url(#arr-vio-l)" marker-end="url(#arr-vio-r)"/>
+  <g transform="translate(204, 318)"><circle r="3.3" class="c-vio d-g1-vio"/></g>
+
+  <text x="204" y="403" text-anchor="middle" class="mono t-micro">ASCII</text>
+  <line x1="184" y1="412" x2="224" y2="412" class="w-amb anim-dash-ctrl" marker-end="url(#arr-amb-r)"/>
+  <g transform="translate(204, 412)"><circle r="3.1" class="c-amb d-g1-amb"/></g>
+
+  <!-- Col B: rdp2tcp client (x=226..348) -->
+  <rect x="226" y="126" width="122" height="320" rx="9" class="box"/>
+  <rect x="233" y="126" width="108" height="4" rx="2" class="c-ind"/>
+  <text x="287" y="149" text-anchor="middle" class="sans t-head">rdp2tcp client</text>
+  <text x="287" y="163" text-anchor="middle" class="mono t-micro">client/rdp2tcp[.exe]</text>
+
+  <rect x="236" y="176" width="102" height="28" rx="5" class="subpill-blue"/>
+  <text x="287" y="193.5" text-anchor="middle" class="sans t-code">fwd / SOCKS5</text>
+
+  <rect x="236" y="214" width="102" height="28" rx="5" class="subpill-em"/>
+  <text x="287" y="231.5" text-anchor="middle" class="sans t-code">reverse target</text>
+
+  <rect x="236" y="252" width="102" height="28" rx="5" class="subpill-vio"/>
+  <text x="287" y="269.5" text-anchor="middle" class="sans t-code">process bind</text>
+
+  <line x1="238" y1="292" x2="336" y2="292" class="divider"/>
+
+  <rect x="236" y="303" width="102" height="50" rx="6" class="subpill-ind"/>
+  <text x="287" y="323" text-anchor="middle" class="sans t-head-sm t-ind">MUX / DEMUX</text>
+  <text x="287" y="339" text-anchor="middle" class="sans t-micro">assigns tunnel id</text>
+
+  <line x1="238" y1="366" x2="336" y2="366" class="divider"/>
+
+  <rect x="236" y="378" width="102" height="56" rx="6" class="subpill-amb"/>
+  <text x="287" y="397" text-anchor="middle" class="mono t-lbl">ctrl :8477</text>
+  <text x="287" y="413" text-anchor="middle" class="mono t-micro">t  r  x  s  l  -</text>
+  <text x="287" y="426" text-anchor="middle" class="sans t-micro">tunnel registry</text>
+
+  <!-- Gap 2: stdin / stdout anonymous pipes (x=348..392) -->
+  <text x="370" y="236" text-anchor="middle" class="mono t-micro">stdout</text>
+  <line x1="349" y1="246" x2="390" y2="246" class="w-ind anim-dash-r" marker-end="url(#arr-ind-r)"/>
+  <g transform="translate(370, 246)"><circle r="3.2" class="c-ind d-g2-r"/></g>
+
+  <text x="370" y="274" text-anchor="middle" class="sans t-micro">pipes</text>
+
+  <line x1="350" y1="296" x2="391" y2="296" class="w-ind anim-dash-l" marker-start="url(#arr-ind-l)"/>
+  <g transform="translate(370, 296)"><circle r="3.2" class="c-ind d-g2-l"/></g>
+  <text x="370" y="311" text-anchor="middle" class="mono t-micro">stdin</text>
+
+  <!-- Col C: RDP Client (x=392..504) -->
+  <rect x="392" y="174" width="112" height="190" rx="9" class="box"/>
+  <rect x="399" y="174" width="98" height="4" rx="2" class="c-ind"/>
+  <text x="448" y="198" text-anchor="middle" class="sans t-head">RDP Client</text>
+  <text x="448" y="212" text-anchor="middle" class="sans t-micro">spawns helper</text>
+
+  <rect x="402" y="224" width="92" height="36" rx="5" class="subpill"/>
+  <text x="448" y="239" text-anchor="middle" class="mono t-head-sm">xfreerdp</text>
+  <text x="448" y="252" text-anchor="middle" class="mono t-micro">/rdp2tcp:...</text>
+
+  <rect x="402" y="268" width="92" height="42" rx="5" class="subpill"/>
+  <text x="448" y="284" text-anchor="middle" class="mono t-head-sm">mstsc.exe</text>
+  <text x="448" y="298" text-anchor="middle" class="mono t-micro">+ rdp2tcp_vc.dll</text>
+
+  <rect x="402" y="318" width="92" height="36" rx="5" class="subpill"/>
+  <text x="448" y="333" text-anchor="middle" class="mono t-code">rdesktop</text>
+  <text x="448" y="346" text-anchor="middle" class="mono t-micro">-r addin:...</text>
+
+  <!-- ==================== CENTER: ENCRYPTED RDP CHANNEL CONTENT ==================== -->
+  <!-- Badge above sheath -->
+  <rect x="546" y="128" width="184" height="32" rx="16" class="enc-badge"/>
+  <!-- tiny padlock icon -->
+  <g transform="translate(562, 136)">
+    <rect x="1" y="6" width="10" height="8" rx="1.5" class="c-ind"/>
+    <path d="M3,6 V4 a3,3 0 0 1 6,0 V6" fill="none" stroke-width="1.5" class="w-ind" style="stroke-dasharray:none"/>
+  </g>
+  <text x="647" y="147.5" text-anchor="middle" class="sans t-ind-lbl">Encrypted RDP Session</text>
+  <text x="638" y="177" text-anchor="middle" class="sans t-micro">no extra firewall ports required</text>
+
+  <!-- Live status indicator + channel name -->
+  <g transform="translate(550, 213)">
+    <circle r="4" class="c-em anim-ring"/>
+    <circle r="3.4" class="c-em anim-pulse"/>
+  </g>
+  <text x="645" y="216.5" text-anchor="middle" class="mono t-ind-lbl">virtual channel: "rdp2tcp"</text>
+
+  <!-- Upper rail: Client -> Server -->
+  <text x="638" y="235" text-anchor="middle" class="mono t-micro">CONN · BIND · DATA · CLOSE · PING  →</text>
+  <line x1="507" y1="246" x2="769" y2="246" class="rail" marker-end="url(#arr-ind-r)"/>
+
+  <!-- Animated multiplexed packets (Client -> Server) -->
+  <g transform="translate(548, 246)">
+    <g class="p-r1">
+      <rect x="-13" y="-8" width="26" height="16" rx="8" class="c-blue"/>
+      <text x="0" y="3" text-anchor="middle" class="mono t-pkt">#1</text>
+    </g>
+  </g>
+  <g transform="translate(606, 246)">
+    <g class="p-r2">
+      <rect x="-13" y="-8" width="26" height="16" rx="8" class="c-em"/>
+      <text x="0" y="3" text-anchor="middle" class="mono t-pkt">#2</text>
+    </g>
+  </g>
+  <g transform="translate(664, 246)">
+    <g class="p-r3">
+      <rect x="-13" y="-8" width="26" height="16" rx="8" class="c-vio"/>
+      <text x="0" y="3" text-anchor="middle" class="mono t-pkt">#3</text>
+    </g>
+  </g>
+  <g transform="translate(718, 246)">
+    <g class="p-r4">
+      <rect x="-10" y="-8" width="20" height="16" rx="8" class="c-amb"/>
+      <text x="0" y="3" text-anchor="middle" class="mono t-pkt">P</text>
+    </g>
+  </g>
+
+  <line x1="524" y1="271" x2="752" y2="271" class="divider-ind"/>
+
+  <!-- Lower rail: Server -> Client -->
+  <line x1="769" y1="296" x2="507" y2="296" class="rail" marker-end="url(#arr-ind-l)"/>
+  <text x="638" y="317" text-anchor="middle" class="mono t-micro">←  ACK · RCONN · DATA · CLOSE · PING</text>
+
+  <!-- Animated multiplexed packets (Server -> Client) -->
+  <g transform="translate(718, 296)">
+    <g class="p-l1">
+      <rect x="-13" y="-8" width="26" height="16" rx="8" class="c-blue"/>
+      <text x="0" y="3" text-anchor="middle" class="mono t-pkt">#1</text>
+    </g>
+  </g>
+  <g transform="translate(664, 296)">
+    <g class="p-l2">
+      <rect x="-13" y="-8" width="26" height="16" rx="8" class="c-em"/>
+      <text x="0" y="3" text-anchor="middle" class="mono t-pkt">#2</text>
+    </g>
+  </g>
+  <g transform="translate(606, 296)">
+    <g class="p-l3">
+      <rect x="-13" y="-8" width="26" height="16" rx="8" class="c-vio"/>
+      <text x="0" y="3" text-anchor="middle" class="mono t-pkt">#3</text>
+    </g>
+  </g>
+  <g transform="translate(548, 296)">
+    <g class="p-l4">
+      <rect x="-10" y="-8" width="20" height="16" rx="8" class="c-amb"/>
+      <text x="0" y="3" text-anchor="middle" class="mono t-pkt">P</text>
+    </g>
+  </g>
+
+  <text x="638" y="333" text-anchor="middle" class="sans t-micro">single RDP connection (default TCP 3389)</text>
+
+  <!-- Wire frame card below sheath -->
+  <rect x="528" y="378" width="220" height="68" rx="8" class="box"/>
+  <text x="638" y="395" text-anchor="middle" class="sans t-micro" style="font-weight:700; letter-spacing:0.06em;">MESSAGE FRAME</text>
+  <rect x="540" y="404" width="50" height="24" rx="4" class="f-len"/>
+  <text x="565" y="419.5" text-anchor="middle" class="mono t-frame">4B len</text>
+  <rect x="592" y="404" width="34" height="24" rx="4" class="f-cmd"/>
+  <text x="609" y="419.5" text-anchor="middle" class="mono t-frame">cmd</text>
+  <rect x="628" y="404" width="26" height="24" rx="4" class="f-id"/>
+  <text x="641" y="419.5" text-anchor="middle" class="mono t-frame">id</text>
+  <rect x="656" y="404" width="80" height="24" rx="4" class="f-pay"/>
+  <text x="696" y="419.5" text-anchor="middle" class="mono t-frame">payload</text>
+  <text x="638" y="440" text-anchor="middle" class="sans t-micro">multiplexed by 1-byte tunnel id</text>
+
+  <!-- ==================== ZONE 2: REMOTE HOST COMPONENTS ==================== -->
+  <!-- Col D: RDP Server (x=772..878) -->
+  <rect x="772" y="174" width="106" height="190" rx="9" class="box"/>
+  <rect x="779" y="174" width="92" height="4" rx="2" class="c-ind"/>
+  <text x="825" y="198" text-anchor="middle" class="sans t-head">RDP Server</text>
+  <text x="825" y="212" text-anchor="middle" class="sans t-micro">Terminal Services</text>
+
+  <line x1="784" y1="226" x2="866" y2="226" class="divider"/>
+
+  <rect x="782" y="238" width="86" height="72" rx="6" class="subpill-ind"/>
+  <text x="825" y="256" text-anchor="middle" class="mono t-code" style="font-weight:700;">wtsapi32.dll</text>
+  <text x="825" y="274" text-anchor="middle" class="mono t-micro">WTSVirtual</text>
+  <text x="825" y="286" text-anchor="middle" class="mono t-micro">ChannelOpen</text>
+  <text x="825" y="299" text-anchor="middle" class="mono t-micro">("rdp2tcp")</text>
+
+  <text x="825" y="346" text-anchor="middle" class="sans t-micro">session handle</text>
+
+  <!-- Gap 3: WTS handle I/O (x=878..914) -->
+  <line x1="879" y1="246" x2="912" y2="246" class="w-ind anim-dash-r" marker-end="url(#arr-ind-r)"/>
+  <g transform="translate(896, 246)"><circle r="3.2" class="c-ind d-g3-r"/></g>
+
+  <text x="896" y="274" text-anchor="middle" class="mono t-micro">WTS</text>
+
+  <line x1="880" y1="296" x2="913" y2="296" class="w-ind anim-dash-l" marker-start="url(#arr-ind-l)"/>
+  <g transform="translate(896, 296)"><circle r="3.2" class="c-ind d-g3-l"/></g>
+
+  <!-- Col E: rdp2tcp server (x=914..1030) -->
+  <rect x="914" y="126" width="116" height="274" rx="9" class="box"/>
+  <rect x="921" y="126" width="102" height="4" rx="2" class="c-ind"/>
+  <text x="972" y="149" text-anchor="middle" class="sans t-head">rdp2tcp server</text>
+  <text x="972" y="163" text-anchor="middle" class="mono t-micro">server/rdp2tcp.exe</text>
+
+  <rect x="924" y="176" width="96" height="48" rx="6" class="subpill-ind"/>
+  <text x="972" y="196" text-anchor="middle" class="sans t-head-sm t-ind">DEMUX / MUX</text>
+  <text x="972" y="212" text-anchor="middle" class="sans t-micro">by tunnel id</text>
+
+  <rect x="924" y="236" width="96" height="28" rx="5" class="subpill-blue"/>
+  <text x="972" y="253.5" text-anchor="middle" class="sans t-code">TCP connect</text>
+
+  <rect x="924" y="274" width="96" height="28" rx="5" class="subpill-em"/>
+  <text x="972" y="291.5" text-anchor="middle" class="sans t-code">TCP bind / listen</text>
+
+  <rect x="924" y="312" width="96" height="28" rx="5" class="subpill-vio"/>
+  <text x="972" y="329.5" text-anchor="middle" class="sans t-code">CreateProcess</text>
+
+  <rect x="924" y="352" width="96" height="34" rx="5" class="subpill"/>
+  <text x="972" y="367" text-anchor="middle" class="sans t-micro">async I/O</text>
+  <text x="972" y="379" text-anchor="middle" class="mono t-micro">server/aio.c</text>
+
+  <!-- Note card below server -->
+  <rect x="914" y="412" width="116" height="48" rx="8" class="box-dashed"/>
+  <text x="972" y="432" text-anchor="middle" class="sans t-lbl">No admin needed</text>
+  <text x="972" y="448" text-anchor="middle" class="mono t-micro">PING every 30s</text>
+
+  <!-- Gap 4: Remote targets (x=1030..1068) -->
+  <text x="1049" y="157" text-anchor="middle" class="mono t-micro">t / s</text>
+  <line x1="1032" y1="166" x2="1066" y2="166" class="w-blue anim-dash-r" marker-start="url(#arr-blue-l)" marker-end="url(#arr-blue-r)"/>
+  <g transform="translate(1049, 166)"><circle r="3.3" class="c-blue d-g4-blue"/></g>
+
+  <text x="1049" y="244" text-anchor="middle" class="mono t-micro">r</text>
+  <line x1="1032" y1="253" x2="1066" y2="253" class="w-em anim-dash-l" marker-start="url(#arr-em-l)" marker-end="url(#arr-em-r)"/>
+  <g transform="translate(1049, 253)"><circle r="3.3" class="c-em d-g4-em"/></g>
+
+  <text x="1049" y="328" text-anchor="middle" class="mono t-micro">x</text>
+  <line x1="1032" y1="337" x2="1066" y2="337" class="w-vio anim-dash-r" marker-start="url(#arr-vio-l)" marker-end="url(#arr-vio-r)"/>
+  <g transform="translate(1049, 337)"><circle r="3.3" class="c-vio d-g4-vio"/></g>
+
+  <!-- Col F: Remote Targets (x=1068..1202) -->
+  <!-- Box F1: TCP Target -->
+  <rect x="1068" y="126" width="134" height="80" rx="8" class="box"/>
+  <rect x="1198" y="132" width="4" height="68" rx="2" class="c-blue"/>
+  <text x="1080" y="148" class="sans t-head">TCP Target</text>
+  <text x="1080" y="164" class="sans t-body">remote or LAN host</text>
+  <text x="1080" y="180" class="mono t-code">RHOST:RPORT</text>
+  <text x="1080" y="195" class="mono t-micro">e.g. 127.0.0.1:8000</text>
+
+  <!-- Box F2: Reverse Listener -->
+  <rect x="1068" y="218" width="134" height="70" rx="8" class="box"/>
+  <rect x="1198" y="224" width="4" height="58" rx="2" class="c-em"/>
+  <text x="1080" y="240" class="sans t-head">Reverse Listener</text>
+  <text x="1080" y="256" class="mono t-code">binds RHOST:RPORT</text>
+  <text x="1080" y="272" class="sans t-body">remote peer → local</text>
+
+  <!-- Box F3: Child Process -->
+  <rect x="1068" y="300" width="134" height="74" rx="8" class="box"/>
+  <rect x="1198" y="306" width="4" height="62" rx="2" class="c-vio"/>
+  <text x="1080" y="322" class="sans t-head">Child Process</text>
+  <text x="1080" y="338" class="sans t-body">stdin / stdout pipes</text>
+  <text x="1080" y="355" class="mono t-code">e.g. cmd.exe</text>
+
+  <!-- ==================== FOOTER: 3-STEP FLOW ==================== -->
+  <rect x="24" y="502" width="1192" height="46" rx="10" class="footer"/>
+
+  <circle cx="52" cy="525" r="10" class="c-amb"/>
+  <text x="52" y="528.5" text-anchor="middle" class="sans t-pkt" style="font-size:10px;">1</text>
+  <text x="72" y="528.5" class="sans t-lbl" style="font-size:11px;">Controller (<tspan class="mono">:8477</tspan>) sends ASCII cmd: <tspan class="mono">t / r / x / s</tspan></text>
+
+  <text x="392" y="529" text-anchor="middle" class="sans t-sub" style="font-size:14px;">→</text>
+
+  <circle cx="446" cy="525" r="10" class="c-ind"/>
+  <text x="446" y="528.5" text-anchor="middle" class="sans t-pkt" style="font-size:10px;">2</text>
+  <text x="466" y="528.5" class="sans t-lbl" style="font-size:11px;">Client assigns tunnel <tspan class="mono">id</tspan> &amp; muxes into <tspan class="mono">"rdp2tcp"</tspan></text>
+
+  <text x="786" y="529" text-anchor="middle" class="sans t-sub" style="font-size:14px;">→</text>
+
+  <circle cx="844" cy="525" r="10" class="c-em"/>
+  <text x="844" y="528.5" text-anchor="middle" class="sans t-pkt" style="font-size:10px;">3</text>
+  <text x="864" y="528.5" class="sans t-lbl" style="font-size:11px;">Server demuxes by <tspan class="mono">id</tspan>, connects / binds / spawns</text>
+</svg>
